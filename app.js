@@ -1,0 +1,1615 @@
+/* Ascension Pal — static demo. Dependency-free.
+   All state is browser-local. No network calls, uploads, accounts or live AI. */
+(() => {
+  'use strict';
+
+  const KEY = 'ascensionPal.demo.v1';
+  const DEMO_NOTE = 'Demo only. Sample data, browser-local, no accounts or model connected.';
+
+  const VIEW_TITLES = {
+    setup: 'Set up',
+    today: 'Today',
+    face: 'Face Check',
+    plan: 'Plan',
+    progress: 'Progress',
+    guide: 'Guide',
+    products: 'Products',
+    settings: 'Settings',
+  };
+
+  const TAB_VIEWS = ['today', 'face', 'plan', 'progress', 'guide'];
+  const PRIORITY_LABELS = {
+    skin: 'Skin', hair: 'Hair', grooming: 'Grooming', style: 'Style',
+    sleep: 'Sleep', posture: 'Posture', fitness: 'Fitness', confidence: 'Confidence',
+  };
+  const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+  const BEST_TIMES = { morning: 'Morning', lunch: 'Lunch', evening: 'Evening' };
+
+  const PRIORITY_ACTIONS = {
+    skin: { title: 'Gentle evening cleanse', why: 'A small skin routine is easier to repeat than a long one.' },
+    hair: { title: 'Wash and condition twice a week', why: 'A simple wash routine keeps hair looking deliberate.' },
+    grooming: { title: 'Five-minute grooming tidy-up', why: 'Clean edges and tidy nails read as put together.' },
+    style: { title: 'Lay out one clean outfit the night before', why: 'Removing the morning decision makes style easier.' },
+    sleep: { title: 'Set a consistent lights-out time', why: 'A regular sleep window supports how you look and feel.' },
+    posture: { title: 'Two-minute shoulder reset', why: 'Shoulders back and screen at eye level can change how clothes sit.' },
+    fitness: { title: 'Ten-minute walk at a steady pace', why: 'Short daily movement is easier to keep than a big session.' },
+    confidence: { title: 'One small appearance win before leaving', why: 'A tidy detail you control can steady the rest of the day.' },
+  };
+
+  // Fixed sample analysis. Synthetic illustration only — no real photo, no model.
+  const SAMPLE_FOCUS = [
+    {
+      key: 'skin',
+      name: 'Skin shine and texture',
+      visible: 'Some shine is visible through the T-zone in this synthetic sample. Lighting can exaggerate both shine and texture.',
+      why: 'Oiliness can make skin texture look uneven under bright light.',
+      action: 'Cleanse gently at night and use a light moisturiser in the morning.',
+      actionShort: 'Gentle evening cleanse + morning moisturiser',
+      pro: 'Ask a pharmacist if shine comes with redness, flaking or pain.',
+      proType: 'Pharmacist',
+    },
+    {
+      key: 'hair',
+      name: 'Hair shape',
+      visible: 'The sample hair looks flat at the crown. Camera angle and lighting can affect how much volume is visible.',
+      why: 'Hair that sits flat can make the overall shape look less defined.',
+      action: 'Wash and condition twice a week, then dry at the roots for a little lift.',
+      actionShort: 'Wash, condition and dry at the roots',
+      pro: 'A barber can suggest a cut that adds shape without daily styling.',
+      proType: 'Barber',
+    },
+    {
+      key: 'brows',
+      name: 'Brow tidy',
+      visible: 'The sample brows look slightly uneven. This may be the angle rather than the brows themselves.',
+      why: 'Tidy brows frame the eyes without needing a full routine.',
+      action: 'Brush brows upward with a spoolie and trim only obvious strays.',
+      actionShort: 'Brush brows and trim obvious strays',
+      pro: 'A brow professional or barber can tidy the shape.',
+      proType: 'Brow professional',
+    },
+    {
+      key: 'grooming',
+      name: 'Beard and neckline',
+      visible: 'The sample jawline shows light stubble and a soft neckline. Shadow and angle can hide definition.',
+      why: 'A clean neckline makes stubble look intentional rather than untidy.',
+      action: 'Trim edges weekly and keep the neckline tidy.',
+      actionShort: 'Weekly neckline and edge tidy',
+      pro: 'A barber can set a neckline you can follow at home.',
+      proType: 'Barber',
+    },
+    {
+      key: 'posture',
+      name: 'Posture',
+      visible: 'The shoulders sit slightly forward in this illustration. A camera angle can create the same impression.',
+      why: 'Posture changes how clothes hang and how you carry yourself.',
+      action: 'Set a two-minute daily reminder to roll shoulders back and raise your screen.',
+      actionShort: 'Two-minute shoulder reset',
+      pro: 'See a physiotherapist if posture change comes with pain or numbness.',
+      proType: 'Physiotherapist',
+    },
+  ];
+
+  const GUIDE_QUESTIONS = [
+    { id: 'missed', q: 'I missed a few days — is my plan ruined?' },
+    { id: 'face', q: 'What is Face Check allowed to comment on?' },
+    { id: 'products', q: 'How do products work in this demo?' },
+    { id: 'data', q: 'What data does the demo share?' },
+    { id: 'professional', q: 'When should I see a professional?' },
+    { id: 'under18', q: 'What changes under 18?' },
+  ];
+
+  const FOCUS_TIME = { '18+': 'adult', under18: 'under 18', unknown: 'age unknown' };
+
+  const $ = (sel, root = document) => root.querySelector(sel);
+  const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+
+  let storageOk = probeStorage();
+  let state = loadState();
+  let currentView = 'today';
+  let setupConsent = false;
+  let faceFailure = false;
+  let guideSelection = null;
+  let confirmDelete = false;
+  let toastTimer = null;
+
+  function defaultState() {
+    return {
+      version: 1,
+      setup: {
+        completed: false,
+        step: 1,
+        ageBand: null,
+        priorities: [],
+        budget: '',
+        noCost: false,
+        city: '',
+        minutes: 10,
+        bestTime: 'evening',
+        timezone: detectTimezone(),
+      },
+      settings: { units: 'metric', aiConsent: false },
+      face: { results: null, samplePhoto: false, analysedAt: null, skippedAt: null },
+      plan: { status: 'none', actions: [], createdAt: null, confirmedAt: null },
+      completions: {},
+      checkins: [],
+      sampleProfile: false,
+    };
+  }
+
+  function detectTimezone() {
+    try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'Pacific/Auckland'; }
+    catch (e) { return 'Pacific/Auckland'; }
+  }
+
+  function probeStorage() {
+    try {
+      const k = '__ascensionPalProbe__';
+      localStorage.setItem(k, '1');
+      const v = localStorage.getItem(k) === '1';
+      localStorage.removeItem(k);
+      return v;
+    } catch (e) { return false; }
+  }
+
+  function loadState() {
+    const base = defaultState();
+    if (!storageOk) return base;
+    try {
+      const raw = localStorage.getItem(KEY);
+      if (!raw) return base;
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object') return base;
+      return {
+        ...base,
+        ...parsed,
+        setup: { ...base.setup, ...(parsed.setup || {}) },
+        settings: { ...base.settings, ...(parsed.settings || {}) },
+        face: { ...base.face, ...(parsed.face || {}) },
+        plan: {
+          ...base.plan,
+          ...(parsed.plan || {}),
+          actions: Array.isArray(parsed.plan && parsed.plan.actions) ? parsed.plan.actions : [],
+        },
+        completions: parsed.completions && typeof parsed.completions === 'object' ? parsed.completions : {},
+        checkins: Array.isArray(parsed.checkins) ? parsed.checkins : [],
+      };
+    } catch (e) { return base; }
+  }
+
+  function save() {
+    if (!storageOk) return;
+    try { localStorage.setItem(KEY, JSON.stringify(state)); }
+    catch (e) {
+      storageOk = false;
+      const warning = $('#storage-warning');
+      if (warning) warning.hidden = false;
+    }
+  }
+
+  function esc(value) {
+    return String(value == null ? '' : value)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  }
+
+  function pad(n) { return String(n).padStart(2, '0'); }
+
+  function todayISO() {
+    const tz = state.setup.timezone;
+    try {
+      return new Intl.DateTimeFormat('en-CA', {
+        timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit',
+      }).format(new Date());
+    } catch (e) {
+      const d = new Date();
+      return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+    }
+  }
+
+  function addDaysISO(iso, n) {
+    const d = new Date(`${iso}T12:00:00Z`);
+    d.setUTCDate(d.getUTCDate() + n);
+    return d.toISOString().slice(0, 10);
+  }
+
+  function formatLong(iso) {
+    try {
+      return new Intl.DateTimeFormat('en-NZ', {
+        weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC',
+      }).format(new Date(`${iso}T12:00:00Z`));
+    } catch (e) { return iso; }
+  }
+
+  function formatShort(iso) {
+    try {
+      return new Intl.DateTimeFormat('en-NZ', {
+        day: 'numeric', month: 'short', timeZone: 'UTC',
+      }).format(new Date(`${iso}T12:00:00Z`));
+    } catch (e) { return iso; }
+  }
+
+  function weekdayShort(iso) {
+    try {
+      return new Intl.DateTimeFormat('en-NZ', { weekday: 'short', timeZone: 'UTC' })
+        .format(new Date(`${iso}T12:00:00Z`));
+    } catch (e) { return ''; }
+  }
+
+  function mondayOf(iso) {
+    const d = new Date(`${iso}T12:00:00Z`);
+    const day = (d.getUTCDay() + 6) % 7;
+    d.setUTCDate(d.getUTCDate() - day);
+    return d.toISOString().slice(0, 10);
+  }
+
+  function uid(prefix = 'id') {
+    return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+  }
+
+  function toast(message) {
+    const el = $('#toast');
+    if (!el) return;
+    el.textContent = message;
+    el.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { el.hidden = true; }, 2600);
+  }
+
+  function hasCompletionDate(date) {
+    return Array.isArray(state.completions[date]) && state.completions[date].length > 0;
+  }
+
+  function isDoneToday(id) {
+    const arr = state.completions[todayISO()] || [];
+    return arr.includes(id);
+  }
+
+  function savedDateCount(days) {
+    const start = addDaysISO(todayISO(), -(days - 1));
+    return Object.keys(state.completions).filter((d) => d >= start && d <= todayISO() && hasCompletionDate(d)).length;
+  }
+
+  function currentStreak() {
+    let cursor = todayISO();
+    if (!hasCompletionDate(cursor)) cursor = addDaysISO(cursor, -1);
+    let count = 0;
+    while (hasCompletionDate(cursor)) {
+      count += 1;
+      cursor = addDaysISO(cursor, -1);
+    }
+    return count;
+  }
+
+  function activeActions() {
+    return state.plan.actions.filter((a) => a.status === 'active');
+  }
+
+  function nonArchivedCount() {
+    return state.plan.actions.filter((a) => a.status !== 'archived').length;
+  }
+
+  function canUseFaceCheck() {
+    return state.setup.ageBand === '18+';
+  }
+
+  function isUnder18() {
+    return state.setup.ageBand === 'under18';
+  }
+
+  /* ---------- View switching ---------- */
+
+  function showView(name, options = {}) {
+    if (!VIEW_TITLES[name]) name = 'today';
+    currentView = name;
+    $$('.view').forEach((v) => { v.hidden = v.id !== `view-${name}`; });
+    const title = $('#app-title');
+    if (title) title.textContent = VIEW_TITLES[name];
+    $$('.tab').forEach((tab) => {
+      if (TAB_VIEWS.includes(name) && tab.dataset.view === name) tab.setAttribute('aria-current', 'page');
+      else tab.removeAttribute('aria-current');
+    });
+    renderCurrent();
+    if (name === 'setup') showSetupStep(Number(state.setup.step) || 1, { save: false });
+    if (options.focus !== false) {
+      const main = $('#main');
+      if (main) main.focus({ preventScroll: true });
+      window.scrollTo(0, 0);
+    }
+  }
+
+  function renderCurrent() {
+    const focusKey = document.activeElement && document.activeElement.dataset
+      ? document.activeElement.dataset.focusKey : null;
+    if (currentView === 'today') renderToday();
+    else if (currentView === 'face') renderFace();
+    else if (currentView === 'plan') renderPlan();
+    else if (currentView === 'progress') renderProgress();
+    else if (currentView === 'guide') renderGuide();
+    else if (currentView === 'products') renderProducts();
+    else if (currentView === 'settings') renderSettings();
+    else if (currentView === 'setup') showSetupStep(Number(state.setup.step) || 1, { save: false });
+    if (focusKey) {
+      const target = document.querySelector(`[data-focus-key="${focusKey}"]`);
+      if (target) target.focus({ preventScroll: true });
+      else {
+        const main = $('#main');
+        if (main) main.focus({ preventScroll: true });
+      }
+    }
+  }
+
+  /* ---------- Setup ---------- */
+
+  function setupStep() {
+    return Math.min(4, Math.max(1, Number(state.setup.step) || 1));
+  }
+
+  function showSetupStep(step, options = {}) {
+    state.setup.step = Math.min(4, Math.max(1, step));
+    if (options.save !== false) save();
+    $$('.step', $('#setup-form')).forEach((s) => {
+      s.hidden = Number(s.dataset.step) !== state.setup.step;
+    });
+    $('#setup-step-label').textContent = `Step ${state.setup.step} of 4`;
+    const progress = $('#setup-progress');
+    if (progress) {
+      progress.setAttribute('aria-valuenow', String(state.setup.step));
+      progress.querySelector('span').style.width = `${state.setup.step * 25}%`;
+    }
+    $('#setup-back').hidden = state.setup.step === 1;
+    $('#setup-skip').hidden = state.setup.step === 4;
+    $('#setup-primary').textContent = state.setup.step === 4 ? 'Finish setup' : 'Continue';
+    const loadSample = $('#setup-load-sample');
+    if (loadSample) loadSample.hidden = !!state.setup.completed;
+    clearSetupErrors();
+  }
+
+  function clearSetupErrors() {
+    $$('.field-error', $('#setup-form')).forEach((el) => { el.hidden = true; el.textContent = ''; });
+  }
+
+  function showSetupError(step, message) {
+    const el = $(`#setup-error-${step}`);
+    if (!el) return;
+    el.textContent = message;
+    el.hidden = false;
+  }
+
+  function syncSetupFields() {
+    const s = state.setup;
+    $$('input[name="ageBand"]').forEach((r) => { r.checked = r.value === s.ageBand; });
+    $$('input[name="priority"]').forEach((c) => { c.checked = s.priorities.includes(c.value); });
+    const budget = $('#budget');
+    if (budget) {
+      budget.value = s.budget;
+      budget.disabled = !!s.noCost;
+    }
+    const noCost = $('#no-cost');
+    if (noCost) noCost.checked = !!s.noCost;
+    const city = $('#city');
+    if (city) city.value = s.city || '';
+    const minutes = $('#minutes');
+    if (minutes) minutes.value = s.minutes;
+    $$('input[name="bestTime"]').forEach((r) => { r.checked = r.value === s.bestTime; });
+    const tz = $('#timezone');
+    if (tz) tz.value = s.timezone || '';
+    updatePriorityCount();
+  }
+
+  function updatePriorityCount() {
+    const n = state.setup.priorities.length;
+    const el = $('#priority-count');
+    if (el) el.textContent = `${n} of 3 selected`;
+  }
+
+  function readSetupInputs() {
+    const s = state.setup;
+    const age = $('input[name="ageBand"]:checked');
+    s.ageBand = age ? age.value : null;
+    s.priorities = $$('input[name="priority"]:checked').map((c) => c.value).slice(0, 3);
+    const budget = $('#budget');
+    if (budget) s.budget = budget.value;
+    s.noCost = !!($('#no-cost') && $('#no-cost').checked);
+    s.city = $('#city') ? $('#city').value.trim() : '';
+    s.minutes = $('#minutes') ? Number($('#minutes').value) || 0 : s.minutes;
+    const time = $('input[name="bestTime"]:checked');
+    s.bestTime = time ? time.value : s.bestTime;
+    s.timezone = $('#timezone') ? $('#timezone').value.trim() : s.timezone;
+  }
+
+  function validTimezone(tz) {
+    if (!tz) return false;
+    try {
+      new Intl.DateTimeFormat('en-NZ', { timeZone: tz }).format(new Date());
+      return true;
+    } catch (e) { return false; }
+  }
+
+  function setupNext() {
+    readSetupInputs();
+    const step = setupStep();
+    clearSetupErrors();
+
+    if (step === 1 && !state.setup.ageBand) {
+      showSetupError(1, 'Choose an age band. If you skip, Face Check stays off.');
+      return;
+    }
+    if (step === 3 && !state.setup.noCost && state.setup.budget === '') {
+      showSetupError(3, 'Enter a monthly budget in NZD, or choose no-cost only.');
+      return;
+    }
+    if (step === 3 && state.setup.budget !== '' && Number(state.setup.budget) < 0) {
+      showSetupError(3, 'Budget cannot be negative.');
+      return;
+    }
+    if (step === 3 && state.setup.noCost) state.setup.budget = '';
+    if (step === 4) {
+      if (!(state.setup.minutes >= 5 && state.setup.minutes <= 120)) {
+        showSetupError(4, 'Minutes per day must be between 5 and 120.');
+        return;
+      }
+      if (!validTimezone(state.setup.timezone)) {
+        showSetupError(4, 'Enter a valid timezone such as Pacific/Auckland.');
+        return;
+      }
+      state.setup.completed = true;
+      state.setup.step = 4;
+      save();
+      showView('today');
+      toast('Setup saved. This demo keeps everything in this browser.');
+      return;
+    }
+    showSetupStep(step + 1);
+    syncSetupFields();
+  }
+
+  function setupBack() {
+    readSetupInputs();
+    showSetupStep(setupStep() - 1);
+    syncSetupFields();
+  }
+
+  function setupSkip() {
+    const step = setupStep();
+    readSetupInputs();
+    if (step === 1) state.setup.ageBand = 'unknown';
+    if (step === 2) state.setup.priorities = [];
+    if (step === 3) { state.setup.budget = ''; state.setup.noCost = false; state.setup.city = ''; }
+    if (step < 4) {
+      showSetupStep(step + 1);
+      syncSetupFields();
+      toast('Skipped. You can change this later in Settings.');
+    }
+  }
+
+  /* ---------- Today ---------- */
+
+  function renderToday() {
+    const host = $('#today-content');
+    if (!host) return;
+    const s = state.setup;
+    const dateISO = todayISO();
+    const active = activeActions();
+    const doneCount = active.filter((a) => isDoneToday(a.id)).length;
+    const parts = [];
+
+    parts.push(`<div class="stack-lg">
+      <section class="card">
+        <p class="meta">${esc(formatLong(dateISO))}</p>
+        <h2 style="margin-top:8px">Keep it small today.</h2>
+        <p class="lede">A demo profile built from sample data. Nothing here is real health, purchase or account data.</p>
+      </section>`);
+
+    if (!s.completed) {
+      parts.push(`<section class="card">
+        <p class="meta">Setup unfinished</p>
+        <h2 style="margin-top:8px">Four short questions first.</h2>
+        <p class="lede">Setup saves after every step. Face Check needs an age band; under 18 or unknown keeps it off.</p>
+        <button class="btn btn-primary btn-block" data-action="open-setup" data-focus-key="today-setup" style="margin-top:16px">Continue setup</button>
+      </section>`);
+    } else {
+      const chips = [
+        FOCUS_TIME[s.ageBand] || 'age unknown',
+        s.noCost ? 'No-cost only' : (s.budget !== '' ? `NZD ${esc(s.budget)}/month` : 'Budget not set'),
+        s.city ? esc(s.city) : 'City not set',
+        `${esc(s.minutes)} min · ${esc(BEST_TIMES[s.bestTime] || 'Evening')}`,
+      ];
+      parts.push(`<section class="card">
+        <div class="section-head"><h2>Your demo setup</h2><span class="pill${state.sampleProfile ? ' pill-warn' : ''}">${state.sampleProfile ? 'Sample profile' : 'Saved'}</span></div>
+        <div class="badge-list badge-grid">${chips.map((c) => `<span class="badge">${c}</span>`).join('')}</div>
+        <p class="field-help">Timezone: ${esc(s.timezone)} · Change it in Settings.</p>
+      </section>`);
+
+      if (isUnder18()) {
+        parts.push(`<section class="card">
+          <p class="meta">Under-18 mode</p>
+          <h2 style="margin-top:8px">Face Check stays off.</h2>
+          <p class="lede">Cosmetic and diet advice is restricted. Plans in this demo use sleep, posture, fitness, confidence and grooming basics.</p>
+        </section>`);
+      }
+
+      if (state.plan.status === 'draft') {
+        parts.push(`<section class="card">
+          <div class="section-head"><h2>Draft plan ready</h2><span class="pill pill-warn">Not confirmed</span></div>
+          <p class="lede">Review and confirm it before it appears on Today.</p>
+          <button class="btn btn-primary btn-block" data-action="go-plan" data-focus-key="today-review" style="margin-top:16px">Review draft plan</button>
+        </section>`);
+      }
+
+      if (state.plan.status === 'confirmed' && active.length) {
+        parts.push(`<section>
+          <div class="section-head"><h2>This week’s actions</h2><span class="meta">${doneCount} of ${active.length} done today</span></div>
+          <div class="stack">${active.map((a) => todayActionCard(a, dateISO)).join('')}</div>
+        </section>`);
+        const streak = currentStreak();
+        parts.push(`<section class="card">
+          <div class="section-head"><h2>Consistency</h2><span class="pill${streak > 0 ? ' pill-ok' : ''}">${streak > 0 ? `${streak}-day streak` : 'No streak yet'}</span></div>
+          <p class="lede">${streak > 0
+            ? 'Streaks come only from dates you actually saved. Missed days are recoverable — nothing is deducted.'
+            : 'No saved completions yet. One tap on any action starts the record, and only real saved dates count.'}</p>
+        </section>`);
+      } else if (state.plan.status === 'confirmed' && !active.length) {
+        parts.push(`<section class="card">
+          <h2>No active actions</h2>
+          <p class="lede">Every action is paused or archived. Restore one in Plan, or build a new plan.</p>
+          <button class="btn btn-primary btn-block" data-action="go-plan" style="margin-top:16px">Open plan</button>
+        </section>`);
+      } else if (state.plan.status === 'none') {
+        parts.push(`<section class="empty">
+          <h2>No plan yet</h2>
+          <p>Start with the synthetic Face Check, or turn your setup priorities into a draft.</p>
+          <div class="btn-row">
+            <button class="btn btn-primary" data-action="go-face" data-focus-key="today-face">Open Face Check</button>
+            <button class="btn btn-secondary" data-action="go-plan" data-focus-key="today-plan">Build a plan</button>
+          </div>
+        </section>`);
+      }
+    }
+
+    parts.push(`<p class="fineprint">${DEMO_NOTE} No real personal data is requested.</p></div>`);
+    host.innerHTML = parts.join('');
+  }
+
+  function todayActionCard(action, dateISO) {
+    const done = isDoneToday(action.id);
+    const todayName = weekdayShort(dateISO);
+    const isToday = action.day === todayName;
+    return `<article class="card plan-card${done ? ' card-ok' : ''}">
+      <div class="plan-card-head">
+        <div>
+          <p class="meta">${esc(action.day)} · ${esc(BEST_TIMES[state.setup.bestTime] || 'Evening')}</p>
+          <h3 style="margin-top:4px">${esc(action.title)}</h3>
+        </div>
+        <span class="pill${done ? ' pill-ok' : ''}">${done ? 'Done' : (isToday ? 'Today' : 'This week')}</span>
+      </div>
+      <p class="plan-why">${esc(action.why)}</p>
+      <button class="btn btn-secondary btn-block btn-sm" data-action="toggle-done" data-id="${esc(action.id)}" data-focus-key="done-${esc(action.id)}" aria-pressed="${done}">
+        ${done ? 'Done today — tap to undo' : 'Mark done today'}
+      </button>
+    </article>`;
+  }
+
+  /* ---------- Face Check ---------- */
+
+  function samplePhotoSVG() {
+    return `<svg viewBox="0 0 160 160" role="img" aria-label="Synthetic line illustration of a neutral face, not a real person">
+      <rect x="4" y="4" width="152" height="152" rx="18" fill="#1f2124" stroke="#30343a"></rect>
+      <ellipse cx="80" cy="82" rx="40" ry="48" fill="none" stroke="#c9ccd1" stroke-width="2"></ellipse>
+      <path d="M52 68c5-14 15-22 28-22s23 8 28 22" fill="none" stroke="#9aa0a8" stroke-width="2" stroke-linecap="round"></path>
+      <circle cx="66" cy="78" r="2.2" fill="#e8eaee"></circle>
+      <circle cx="94" cy="78" r="2.2" fill="#e8eaee"></circle>
+      <path d="M80 80v14M76 98h8" fill="none" stroke="#9aa0a8" stroke-width="2" stroke-linecap="round"></path>
+      <path d="M68 109c7 4 17 4 24 0" fill="none" stroke="#c9ccd1" stroke-width="2" stroke-linecap="round"></path>
+      <path d="M30 34h16M30 34v16M130 34h-16M130 34v16M30 126h16M30 126v-16M130 126h-16M130 126v-16" fill="none" stroke="#9aa0a8" stroke-width="2" stroke-linecap="round"></path>
+    </svg>`;
+  }
+
+  function renderFace() {
+    const host = $('#face-content');
+    if (!host) return;
+    const s = state.setup;
+    const parts = [];
+
+    if (!s.completed) {
+      parts.push(`<section class="empty">
+        <h2>Finish setup first</h2>
+        <p>Face Check needs an age band. Unknown or under 18 keeps it off.</p>
+        <button class="btn btn-primary" data-action="open-setup" data-focus-key="face-setup">Continue setup</button>
+      </section>`);
+      host.innerHTML = parts.join('');
+      return;
+    }
+
+    if (s.ageBand !== '18+') {
+      const under = isUnder18();
+      parts.push(`<section class="card">
+        <p class="meta">${under ? 'Under-18 mode' : 'Age not confirmed'}</p>
+        <h2 style="margin-top:8px">Face Check is off.</h2>
+        <p class="lede">${under
+          ? 'Under-18 profiles cannot use Face Check. Cosmetic and diet advice is restricted; the demo plan offers sleep, posture, fitness, confidence and grooming basics instead.'
+          : 'Face Check stays off while your age band is unknown. Change it in setup if you are 18 or older.'}</p>
+        <button class="btn btn-secondary btn-block" data-action="open-setup" data-focus-key="face-age-setup" style="margin-top:16px">Review age band</button>
+      </section>`);
+      host.innerHTML = parts.join('');
+      return;
+    }
+
+    parts.push(`<p class="lede" style="margin-top:0">Plain, fixable appearance only. No attractiveness score, rank or diagnosis. Each analysis asks for consent first.</p>`);
+
+    if (faceFailure) {
+      parts.push(`<section class="card" role="alert">
+        <span class="pill pill-danger">Simulated failure</span>
+        <h2 style="margin-top:12px">The demo analysis didn’t run.</h2>
+        <p class="lede">Nothing was saved and no photo was used. Try again, or go back to review consent. The rest of the demo keeps working.</p>
+        <div class="btn-row" style="margin-top:16px">
+          <button class="btn btn-primary" data-action="face-retry" data-focus-key="face-retry">Retry analysis</button>
+          <button class="btn btn-secondary" data-action="face-reset" data-focus-key="face-reset">Back to consent</button>
+        </div>
+        <p class="fineprint">Demo control: this simulates a model timeout or exhausted credits. No live model is connected.</p>
+      </section>`);
+      host.innerHTML = parts.join('');
+      return;
+    }
+
+    if (state.face.results && state.face.samplePhoto) {
+      parts.push(`<section class="sample-photo">
+        ${samplePhotoSVG()}
+        <p class="sample-caption">Synthetic sample — not a real person.</p>
+      </section>`);
+      parts.push(`<section class="card">
+        <div class="section-head"><h2>Sample analysis</h2><span class="pill pill-warn">No model connected</span></div>
+        <p class="lede">Fixed sample output. In the live product this would come from the connected model after consent; wording is hedged for lighting and angle.</p>
+        <div class="stack" style="margin-top:16px">${state.face.results.map(focusCard).join('')}</div>
+      </section>`);
+
+      if (state.plan.status === 'confirmed') {
+        parts.push(`<section class="card">
+          <p class="lede" style="margin-top:0">A plan is already active. Edit it on Plan, or archive actions to free a slot.</p>
+          <button class="btn btn-secondary btn-block" data-action="go-plan" style="margin-top:16px">Open active plan</button>
+        </section>`);
+      } else if (state.plan.status === 'draft') {
+        parts.push(`<button class="btn btn-primary btn-block" data-action="go-plan" data-focus-key="face-review">Review draft plan</button>`);
+      } else {
+        parts.push(`<button class="btn btn-primary btn-block" data-action="face-create-plan" data-focus-key="face-create">Create a 3-action draft plan</button>`);
+      }
+
+      parts.push(`<div class="btn-row">
+        <button class="btn btn-secondary" data-action="face-rerun" data-focus-key="face-rerun">Run sample again</button>
+        <button class="btn btn-danger" data-action="face-delete" data-focus-key="face-delete">Delete sample photo &amp; results</button>
+      </div>`);
+      parts.push(`<p class="fineprint">Delete removes the synthetic image and results from this browser. No photo ever leaves this page.</p>`);
+      host.innerHTML = parts.join('');
+      return;
+    }
+
+    if (state.face.skippedAt) {
+      parts.push(`<section class="card">
+        <h2>Photo skipped</h2>
+        <p class="lede">Nothing was stored. You can keep using the plan, Today, Progress and Guide, or load the synthetic sample later.</p>
+        <button class="btn btn-primary btn-block" data-action="face-reset" data-focus-key="face-consent-load" style="margin-top:16px">Load synthetic sample instead</button>
+      </section>`);
+      host.innerHTML = parts.join('');
+      return;
+    }
+
+    // Consent screen — shown on each new analysis.
+    parts.push(`<section class="card">
+      <p class="meta">Consent</p>
+      <h2 style="margin-top:8px">Before any analysis</h2>
+      <p class="lede">In the live product, one face photo would go to the connected model service, which could access it. It would be deleted right after analysis unless you choose to keep it. Nothing is sent without your tap.</p>
+      <div class="card-soft" style="margin-top:16px">
+        <p><strong>This demo is different.</strong> There is no upload, no connected model and no network call. It will load a synthetic illustration and a fixed sample analysis.</p>
+      </div>
+      <label class="check-row" style="margin-top:16px">
+        <input type="checkbox" id="face-consent-check">
+        <span>I understand Face Check is general appearance guidance, not a diagnosis, and I consent to the demo loading a synthetic sample.</span>
+      </label>
+      <p class="field-error" id="face-consent-error" hidden>Please tick the consent box first. Nothing runs without it.</p>
+      <label class="check-row">
+        <input type="checkbox" id="simulate-failure">
+        <span>Demo control: simulate a model failure first</span>
+      </label>
+      <button class="btn btn-primary btn-block" data-action="face-start" data-focus-key="face-start" style="margin-top:16px">Load synthetic sample &amp; analyse</button>
+      <button class="btn btn-text" data-action="face-skip" data-focus-key="face-skip" style="margin-top:8px">Skip photo for now</button>
+      <p class="fineprint">No real photo upload exists in this demo. Do not enter personal or health information.</p>
+    </section>`);
+    host.innerHTML = parts.join('');
+  }
+
+  function focusCard(f, index) {
+    return `<article class="card card-soft focus-card">
+      <p class="focus-rank">Focus ${index + 1} of ${state.face.results.length}</p>
+      <h3>${esc(f.name)}</h3>
+      <dl class="stack" style="gap:12px;margin:0">
+        <div class="focus-block"><dt>What is visible</dt><dd>${esc(f.visible)}</dd></div>
+        <div class="focus-block"><dt>Why it matters</dt><dd>${esc(f.why)}</dd></div>
+        <div class="focus-block"><dt>One action</dt><dd>${esc(f.action)}</dd></div>
+        <div class="focus-block"><dt>Ask a professional</dt><dd>${esc(f.proType)} — ${esc(f.pro)}</dd></div>
+      </dl>
+    </article>`;
+  }
+
+  function runAnalysis(simulatedFailure) {
+    faceFailure = false;
+    const consent = $('#face-consent-check');
+    if (consent && !consent.checked) {
+      const error = $('#face-consent-error');
+      if (error) error.hidden = false;
+      consent.focus();
+      return;
+    }
+    const simulate = $('#simulate-failure');
+    const shouldFail = simulatedFailure || !!(simulate && simulate.checked);
+    const startBtn = $('[data-action="face-start"]');
+    if (startBtn) { startBtn.disabled = true; startBtn.textContent = 'Analysing sample…'; }
+
+    setTimeout(() => {
+      if (shouldFail) {
+        faceFailure = true;
+        state.face.samplePhoto = false;
+        state.face.results = null;
+        state.face.skippedAt = null;
+        save();
+        renderFace();
+        const main = $('#main');
+        if (main) main.focus({ preventScroll: true });
+        toast('Simulated model failure. Nothing was saved.');
+        return;
+      }
+      state.face.results = SAMPLE_FOCUS.map((f) => ({ ...f }));
+      state.face.samplePhoto = true;
+      state.face.analysedAt = new Date().toISOString();
+      state.face.skippedAt = null;
+      save();
+      renderFace();
+      const main = $('#main');
+      if (main) main.focus({ preventScroll: true });
+      toast('Synthetic sample analysed. No model was called.');
+    }, 600);
+  }
+
+  /* ---------- Plan ---------- */
+
+  function buildDraftFromFace() {
+    const top = (state.face.results || []).slice(0, 3);
+    if (!top.length) return;
+    state.plan = {
+      status: 'draft',
+      createdAt: new Date().toISOString(),
+      confirmedAt: null,
+      actions: top.map((f, i) => ({
+        id: uid('action'),
+        title: f.actionShort || f.action,
+        why: `${f.name}: ${f.why}`,
+        day: ['Mon', 'Wed', 'Fri'][i] || 'Mon',
+        status: 'draft',
+      })),
+    };
+    save();
+    showView('plan');
+    toast('Draft plan created. Review it, then confirm.');
+  }
+
+  function buildDraftFromPriorities() {
+    let picks = state.setup.priorities.slice(0, 3);
+    if (isUnder18()) {
+      const allowed = ['sleep', 'posture', 'fitness', 'confidence', 'grooming'];
+      picks = picks.filter((p) => allowed.includes(p));
+      if (!picks.length) picks = ['sleep', 'posture', 'fitness'];
+    }
+    if (!picks.length) picks = ['skin', 'grooming', 'posture'];
+    state.plan = {
+      status: 'draft',
+      createdAt: new Date().toISOString(),
+      confirmedAt: null,
+      actions: picks.map((p, i) => ({
+        id: uid('action'),
+        title: PRIORITY_ACTIONS[p].title,
+        why: PRIORITY_ACTIONS[p].why,
+        day: ['Mon', 'Wed', 'Fri'][i] || 'Mon',
+        status: 'draft',
+      })),
+    };
+    save();
+    showView('plan');
+    toast('Draft plan built from your priorities. Review and confirm it.');
+  }
+
+  function renderPlan() {
+    const host = $('#plan-content');
+    if (!host) return;
+    const plan = state.plan;
+    const parts = [];
+
+    parts.push(`<div class="stack-lg">
+      <section>
+        <h2 id="plan-heading" tabindex="-1">Your weekly plan</h2>
+        <p class="lede">At most three small actions. Draft first; confirm to save. Missed days are recoverable.</p>
+      </section>`);
+
+    if (plan.status === 'none') {
+      parts.push(`<section class="empty">
+        <h2>No plan yet</h2>
+        <p>Build a draft from your Face Check sample, or from the priorities you chose in setup.</p>
+        <div class="btn-row" style="justify-content:center">
+          <button class="btn btn-primary" data-action="plan-build" data-focus-key="plan-build">${state.setup.priorities.length ? 'Build from my priorities' : 'Open setup'}</button>
+          <button class="btn btn-secondary" data-action="go-face">Open Face Check</button>
+        </div>
+      </section>`);
+      parts.push(`<p class="fineprint">Live products are not connected in this demo. No prices or retailer links are invented.</p>`);
+      host.innerHTML = parts.join('') + '</div>';
+      return;
+    }
+
+    if (plan.status === 'draft') {
+      parts.push(`<section class="card card-warn">
+        <div class="section-head"><h2>Draft — not saved yet</h2><span class="pill pill-warn">Draft</span></div>
+        <p class="lede">Edit the details below, then confirm. Draft actions do not appear on Today.</p>
+        <div class="btn-row" style="margin-top:16px">
+          <button class="btn btn-primary" data-action="plan-confirm" data-focus-key="plan-confirm">Confirm plan</button>
+          <button class="btn btn-text" data-action="plan-discard" data-focus-key="plan-discard">Discard draft</button>
+        </div>
+      </section>`);
+    } else {
+      parts.push(`<section class="card card-ok">
+        <div class="section-head"><h2>Plan confirmed</h2><span class="pill pill-ok">Saved</span></div>
+        <p class="lede">These actions appear on Today. Edit, pause or archive them whenever life changes.</p>
+      </section>`);
+    }
+
+    if (isUnder18()) {
+      parts.push(`<p class="card-soft">Under-18 mode: cosmetic and diet advice is restricted. This plan keeps to general habits.</p>`);
+    }
+
+    const visible = plan.actions.filter((a) => a.status !== 'archived');
+    parts.push(`<section class="stack">${visible.map((a) => planActionCard(a)).join('')}</section>`);
+
+    if (plan.status === 'draft') {
+      parts.push(`<p class="fineprint">Confirming saves the plan in this browser. There is no account or server in the demo.</p>`);
+    } else {
+      parts.push(isUnder18() ? `<p class="fineprint">Product suggestions are off in under-18 mode. Ask a trusted adult or pharmacist about products.</p>` : `<div class="stack">
+        <button class="btn btn-secondary btn-block" data-action="open-products" data-focus-key="plan-products">Products — demo not connected</button>
+        <p class="fineprint">The live product would search real NZ retailers. This demo shows no prices or links.</p>
+      </div>`);
+    }
+
+    const archived = plan.actions.filter((a) => a.status === 'archived');
+    if (archived.length) {
+      parts.push(`<details class="card">
+        <summary>Archived actions (${archived.length})</summary>
+        <div class="stack" style="margin-top:12px">${archived.map((a) => archivedCard(a)).join('')}</div>
+      </details>`);
+    }
+
+    host.innerHTML = parts.join('') + '</div>';
+  }
+
+  function planActionCard(a) {
+    const done = isDoneToday(a.id);
+    const isDraft = a.status === 'draft';
+    const isPaused = a.status === 'paused';
+    const pill = isDraft ? '<span class="pill pill-warn">Draft</span>'
+      : isPaused ? '<span class="pill pill-warn">Paused</span>'
+      : '<span class="pill pill-ok">Active</span>';
+    return `<article class="card plan-card">
+      <div class="plan-card-head">
+        <div>
+          <p class="meta">${esc(a.day)} · weekly action</p>
+          <h3 style="margin-top:4px">${esc(a.title)}</h3>
+        </div>
+        ${pill}
+      </div>
+      <p class="plan-why">${esc(a.why)}</p>
+      ${a.status === 'active' ? `<div class="chip-row">
+        <button class="btn btn-secondary btn-sm" data-action="toggle-done" data-id="${esc(a.id)}" data-focus-key="done-${esc(a.id)}" aria-pressed="${done}">${done ? 'Done today' : 'Mark done today'}</button>
+      </div>` : ''}
+      <details>
+        <summary>Edit action details</summary>
+        <div class="action-edit" style="margin-top:12px">
+          <label for="title-${esc(a.id)}">Action</label>
+          <input id="title-${esc(a.id)}" type="text" maxlength="90" value="${esc(a.title)}" data-edit-id="${esc(a.id)}" data-edit-field="title">
+          <label for="day-${esc(a.id)}">Day</label>
+          <select id="day-${esc(a.id)}" data-edit-id="${esc(a.id)}" data-edit-field="day">
+            ${DAYS.map((d) => `<option value="${d}"${a.day === d ? ' selected' : ''}>${d}</option>`).join('')}
+          </select>
+          <p class="field-help">Changes save when you leave the field. Blank titles fall back to the saved text.</p>
+        </div>
+      </details>
+      ${isDraft ? '' : `<div class="btn-row">
+        ${isPaused
+          ? `<button class="btn btn-secondary btn-sm" data-action="plan-resume" data-id="${esc(a.id)}">Resume</button>`
+          : `<button class="btn btn-secondary btn-sm" data-action="plan-pause" data-id="${esc(a.id)}">Pause</button>`}
+        <button class="btn btn-text" data-action="plan-archive" data-id="${esc(a.id)}">Archive</button>
+      </div>`}
+    </article>`;
+  }
+
+  function archivedCard(a) {
+    return `<div class="item">
+      <div class="item-body"><p class="item-text">${esc(a.title)}</p><p class="item-date">${esc(a.day)} · archived</p></div>
+      <button class="btn btn-secondary btn-sm" data-action="plan-restore" data-id="${esc(a.id)}">Restore</button>
+    </div>`;
+  }
+
+  function confirmPlan() {
+    if (!state.plan.actions.length) return;
+    if (nonArchivedCount() > 3) {
+      toast('A plan can hold at most three actions.');
+      return;
+    }
+    state.plan.status = 'confirmed';
+    state.plan.confirmedAt = new Date().toISOString();
+    state.plan.actions.forEach((a) => { if (a.status === 'draft') a.status = 'active'; });
+    save();
+    renderCurrent();
+    toast('Plan confirmed and saved in this browser.');
+  }
+
+  function discardPlan() {
+    state.plan = { status: 'none', actions: [], createdAt: null, confirmedAt: null };
+    save();
+    renderCurrent();
+    toast('Draft discarded. Nothing was saved.');
+  }
+
+  function toggleDone(id) {
+    const action = state.plan.actions.find((a) => a.id === id);
+    if (!action || action.status !== 'active') return;
+    const date = todayISO();
+    const arr = Array.isArray(state.completions[date]) ? state.completions[date].slice() : [];
+    const idx = arr.indexOf(id);
+    if (idx >= 0) {
+      arr.splice(idx, 1);
+      toast('Completion removed. The saved date no longer counts.');
+    } else {
+      arr.push(id);
+      toast('Saved for today. Consistency uses saved dates only.');
+    }
+    if (arr.length) state.completions[date] = arr;
+    else delete state.completions[date];
+    save();
+    renderCurrent();
+  }
+
+  /* ---------- Products ---------- */
+
+  function renderProducts() {
+    const host = $('#products-content');
+    if (!host) return;
+    const under18 = isUnder18();
+    const budget = state.setup.noCost ? 'No-cost only'
+      : (state.setup.budget !== '' ? `NZD ${esc(state.setup.budget)}/month` : 'No budget set');
+    const city = state.setup.city ? esc(state.setup.city) : 'No city set';
+    host.innerHTML = `<div class="stack-lg">
+      <button class="btn btn-text back-link" data-action="back-plan">← Back to plan</button>
+      <section class="card">
+        <p class="meta">Honest state</p>
+        <h2 style="margin-top:8px">Product search is not connected in this demo.</h2>
+        <p class="lede">No live results, prices or retailer links are shown. This demo runs no search, so it cannot honestly label any price or result.</p>
+        <div class="badge-list">
+          <span class="badge">Budget: ${budget}</span>
+          <span class="badge">City: ${city}</span>
+        </div>
+        <p class="field-help">No affiliate links are used. Nothing on this screen is a live product result.</p>
+      </section>
+      ${under18 ? `<section class="card card-danger">
+        <h2>Restricted under 18</h2>
+        <p class="lede">Product suggestions for cosmetic or diet goals are off in under-18 mode. Ask a trusted adult or pharmacist about products.</p>
+      </section>` : ''}
+      ${under18 ? '' : `<section class="card">
+        <h2>What the live product would do</h2>
+        <ul class="stack" style="gap:8px;margin-top:12px;padding-left:24px">
+          <li>Find up to 3 real products per action at New Zealand retailers near the saved city.</li>
+          <li>Show name, retailer, link, price and retrieval date — with “price unverified” when no price was retrieved.</li>
+          <li>Always include the cheapest option and a no-cost alternative.</li>
+          <li>Use no affiliate links and never invent a product or link.</li>
+        </ul>
+      </section>
+      <section class="card">
+        <h2>No-cost alternatives</h2>
+        <p class="lede">General ideas, not medical or product advice.</p>
+        <ul class="stack" style="gap:8px;margin-top:12px;padding-left:24px">
+          <li>Use a clean, soft towel and lukewarm water; no purchase needed.</li>
+          <li>Keep combs and brushes clean, and replace worn ones only when you choose.</li>
+          <li>Use an existing sunscreen you already tolerate; ask a pharmacist about budget options.</li>
+          <li>A shoulders-back posture reset and a ten-minute walk cost nothing.</li>
+        </ul>
+      </section>`}
+      <section class="card">
+        <h2>Medical concerns</h2>
+        <p class="lede">If skin is painful, hot, spreading, bleeding, or a mole is changing, see a pharmacist or GP. No product on this page would replace that advice.</p>
+      </section>
+      <p class="fineprint">This screen proves honesty about missing integrations. It does not prove real product retrieval.</p>
+    </div>`;
+  }
+
+  /* ---------- Progress ---------- */
+
+  function chartData() {
+    const thisMonday = mondayOf(todayISO());
+    const weeks = [];
+    for (let i = 3; i >= 0; i -= 1) {
+      const start = addDaysISO(thisMonday, -7 * i);
+      const end = addDaysISO(start, 6);
+      const days = Object.keys(state.completions).filter((d) => d >= start && d <= end && hasCompletionDate(d)).length;
+      weeks.push({ start, end, days, current: i === 0 });
+    }
+    return weeks;
+  }
+
+  function renderProgress() {
+    const host = $('#progress-content');
+    if (!host) return;
+    const weeks = chartData();
+    const total = weeks.reduce((sum, w) => sum + w.days, 0);
+    const last7 = savedDateCount(7);
+    const streak = currentStreak();
+    const checkins = state.checkins.slice().sort((a, b) => (a.date < b.date ? 1 : -1));
+
+    host.innerHTML = `<div class="stack-lg">
+      <section>
+        <h2>From saved dates</h2>
+        <p class="lede">Only real saves count. The chart has no invented history and no score.</p>
+      </section>
+      ${state.sampleProfile ? `<p class="pill pill-warn" style="align-self:flex-start">Sample profile</p>
+      <section class="card card-soft">
+        <p><strong>This profile was loaded as a labelled sample.</strong> The chart is still empty because no completion dates were invented. The check-in further down this page is tagged Sample.</p>
+      </section>` : ''}
+
+      <section class="card">
+        <div class="section-head"><h2>Last 4 weeks</h2><span class="pill">${last7} day${last7 === 1 ? '' : 's'} saved</span></div>
+        <div class="chart" role="img" aria-label="${esc(chartAria(weeks))}">
+          ${weeks.map((w) => `<div class="chart-col${w.days === 0 ? ' is-empty' : ''}">
+            <span class="chart-value">${w.days}</span>
+            <div class="chart-bar-track"><div class="chart-bar" style="height:${Math.min(100, (w.days / 7) * 100)}%"></div></div>
+            <span class="chart-label">${w.current ? 'This wk' : esc(formatShort(w.start))}</span>
+          </div>`).join('')}
+        </div>
+        <p class="lede" id="chart-summary">${esc(summaryText(total, last7, streak))}</p>
+        <p class="field-help">Bar = days with at least one saved action, out of 7. The number sits above each column.</p>
+      </section>
+
+      <section class="card">
+        <h2 id="checkin-heading" tabindex="-1">Weekly check-in</h2>
+        <p class="lede">What you did and how it felt. Stored in this browser only.</p>
+        <form data-form="checkin" novalidate style="margin-top:16px">
+          <label class="field" style="margin-top:0">
+            <span class="field-label">What did you do?</span>
+            <textarea id="checkin-did" name="did" maxlength="500" placeholder="e.g. Cleanse and moisturise three nights"></textarea>
+          </label>
+          <label class="field">
+            <span class="field-label">How did it feel?</span>
+            <textarea id="checkin-felt" name="felt" maxlength="500" placeholder="e.g. Simpler than expected"></textarea>
+          </label>
+          <p class="field-error" id="checkin-error" hidden>Add a note about what you did or how it felt before saving.</p>
+          <button class="btn btn-primary btn-block" type="submit" data-focus-key="checkin-save" style="margin-top:16px">Save check-in</button>
+        </form>
+        <div class="card-soft" style="margin-top:16px">
+          <p><strong>Optional private photo: off in this demo.</strong> No real photos are requested, uploaded or stored. Delete any check-in below at any time.</p>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="section-head"><h2>Saved check-ins</h2><span class="pill">${checkins.length}</span></div>
+        ${checkins.length ? `<div class="item-list">${checkins.map(checkinItem).join('')}</div>`
+          : '<p class="lede">Nothing saved yet. A check-in appears here only after you save it.</p>'}
+        <button class="btn btn-secondary btn-block" data-action="export-notes" data-focus-key="export-notes" style="margin-top:16px">Export check-in notes</button>
+      </section>
+
+      <p class="fineprint">Progress is a record of saved dates, not proof of health, appearance or habit change.</p>
+    </div>`;
+    const heading = $('#checkin-heading');
+    if (heading) heading.removeAttribute('tabindex');
+  }
+
+  function chartAria(weeks) {
+    return 'Days with a saved action: ' + weeks.map((w) => `${w.current ? 'this week' : 'week of ' + formatShort(w.start)}: ${w.days}`).join('; ') + '.';
+  }
+
+  function summaryText(total, last7, streak) {
+    if (total === 0) return 'No saved dates in the last 4 weeks. Mark one action done on Today and the first honest bar appears.';
+    const bits = [`${total} saved day${total === 1 ? '' : 's'} across the last 4 weeks.`];
+    bits.push(`${last7} in the last 7 days.`);
+    bits.push(streak > 0 ? `Current streak: ${streak} day${streak === 1 ? '' : 's'}, from saved dates only.` : 'No current streak; a missed day is recoverable, not a failure.');
+    return bits.join(' ');
+  }
+
+  function checkinItem(c) {
+    return `<div class="item">
+      <div class="item-body">
+        <p class="item-date">${esc(formatLong(c.date))}${c.sample ? ' <span class="pill pill-warn">Sample</span>' : ''}</p>
+        ${c.did ? `<p class="item-text"><strong>Did:</strong> ${esc(c.did)}</p>` : ''}
+        ${c.felt ? `<p class="item-text"><strong>Felt:</strong> ${esc(c.felt)}</p>` : ''}
+      </div>
+      <button class="btn btn-text" data-action="delete-checkin" data-id="${esc(c.id)}" aria-label="Delete check-in from ${esc(formatLong(c.date))}">Delete</button>
+    </div>`;
+  }
+
+  function saveCheckin(form) {
+    const did = $('#checkin-did') ? $('#checkin-did').value.trim() : '';
+    const felt = $('#checkin-felt') ? $('#checkin-felt').value.trim() : '';
+    const error = $('#checkin-error');
+    if (!did && !felt) {
+      if (error) error.hidden = false;
+      const field = $('#checkin-did');
+      if (field) field.focus();
+      return;
+    }
+    state.checkins.push({ id: uid('checkin'), date: todayISO(), did, felt });
+    save();
+    renderCurrent();
+    toast('Check-in saved in this browser.');
+  }
+
+  function loadSampleProfile() {
+    const now = new Date().toISOString();
+    const actions = SAMPLE_FOCUS.slice(0, 3).map((f, i) => ({
+      id: uid('action'),
+      title: f.actionShort,
+      why: `${f.name}: ${f.why}`,
+      day: ['Mon', 'Wed', 'Fri'][i] || 'Mon',
+      status: 'active',
+    }));
+    state.sampleProfile = true;
+    state.setup = {
+      ...defaultState().setup,
+      completed: true,
+      step: 4,
+      ageBand: '18+',
+      priorities: ['skin', 'hair', 'posture'],
+      budget: '60',
+      noCost: false,
+      city: 'Wellington',
+      minutes: 10,
+      bestTime: 'evening',
+      timezone: state.setup.timezone || detectTimezone(),
+    };
+    state.settings = { units: 'metric', aiConsent: false };
+    state.face = {
+      results: SAMPLE_FOCUS.map((f) => ({ ...f })),
+      samplePhoto: true,
+      analysedAt: now,
+      skippedAt: null,
+    };
+    state.plan = { status: 'confirmed', actions, createdAt: now, confirmedAt: now };
+    state.completions = {};
+    state.checkins = [{
+      id: uid('checkin'),
+      date: todayISO(),
+      did: 'Sample entry: cleansed and moisturised, twice.',
+      felt: 'Sample entry: simple enough to repeat.',
+      sample: true,
+    }];
+    save();
+    showView('today');
+    toast('Sample profile loaded. Every entry is fictional and labelled.');
+  }
+
+  /* ---------- Guide ---------- */
+
+  function guideContext() {
+    const s = state.setup;
+    const priorities = s.priorities.map((p) => PRIORITY_LABELS[p] || p).join(', ');
+    const savedDates = Object.keys(state.completions).filter(hasCompletionDate).length;
+    return {
+      age: FOCUS_TIME[s.ageBand] || 'unknown',
+      priorities: priorities || 'none saved',
+      savedDates,
+      checkins: state.checkins.length,
+      active: activeActions().length,
+      draft: state.plan.status === 'draft',
+    };
+  }
+
+  function guideAnswer(id) {
+    const c = guideContext();
+    const footer = '<p class="fineprint">No external sources are cited in this offline demo. General education only — not medical advice.</p>';
+    if (id === 'missed') {
+      return `<h3 tabindex="-1">Missed days don’t erase saved ones</h3>
+        <p>Nothing is broken. Streaks are a count of dates you actually saved; missing a day does not subtract anything or reset your plan.</p>
+        <p>Your local state: ${c.savedDates} saved date${c.savedDates === 1 ? '' : 's'}, ${c.active} active action${c.active === 1 ? '' : 's'}, ${c.checkins} check-in${c.checkins === 1 ? '' : 's'}.</p>
+        <p>Pick the smallest action and do it once today. If the week is too big, edit the plan down to one action — that still counts.</p>${footer}`;
+    }
+    if (id === 'face') {
+      return `<h3 tabindex="-1">Fixable appearance only</h3>
+        <p>The live Face Check would comment only on skin, hair, brows, grooming, beard, style and posture. Wording would be hedged for lighting and camera angle.</p>
+        <p>It would not give an attractiveness score, rank, golden-ratio comparison or diagnosis. Where a professional should look, it should say so: pharmacist, GP, dermatologist or barber.</p>
+        <p>This demo shows a fixed sample, clearly labelled. No model is connected here.</p>${footer}`;
+    }
+    if (id === 'products') {
+      return `<h3 tabindex="-1">Products are not connected here</h3>
+        <p>The demo deliberately shows no products, prices or links. Inventing a retailer result would be worse than an empty state.</p>
+        <p>The live intent is up to 3 real products per action, from NZ retailers near your saved city, within budget, with name, retailer, link, price and retrieval date. If no price was retrieved it must say “price unverified”. The cheapest option and a no-cost alternative always appear, with no affiliate links.</p>${footer}`;
+    }
+    if (id === 'data') {
+      return `<h3 tabindex="-1">Browser-local, no account</h3>
+        <p>Demo data is stored only in this browser via localStorage. There is no account, email sign-in, server, analytics, photo upload or live model.</p>
+        <p>Export or delete it in Settings, or clear this site’s data in the browser. This demo cannot demonstrate account isolation because it has no accounts. Do not enter real personal or health information.</p>${footer}`;
+    }
+    if (id === 'professional') {
+      return `<h3 tabindex="-1">When to ask a person</h3>
+        <p>See a pharmacist or GP for skin that is painful, hot, spreading, bleeding or changing, for patchy hair loss, or if appearance worry is affecting sleep, mood or daily life. A dermatologist can help with persistent skin problems; a barber with cut and grooming shape; a physiotherapist with posture that hurts.</p>
+        <p>This app must not advise on medication, hormones, surgery, extreme diets or unsafe facial techniques. If you are in crisis, contact local emergency services or a crisis line.</p>${footer}`;
+    }
+    return `<h3 tabindex="-1">Under-18 mode</h3>
+      <p>Under-18 mode turns Face Check off and restricts cosmetic or diet advice. The demo plan keeps to sleep, posture, fitness, confidence and grooming basics.</p>
+      <p>For product or skin questions, ask a trusted adult, pharmacist or GP. No photo is requested and no product suggestions are shown.</p>${footer}`;
+  }
+
+  function renderGuide() {
+    const host = $('#guide-content');
+    if (!host) return;
+    const c = guideContext();
+    host.innerHTML = `<div class="stack-lg">
+      <section>
+        <h2>Offline answers</h2>
+        <p class="lede">Built-in guidance. This is not an AI chat: no messages are sent, no model is connected, and no chat history is stored.</p>
+      </section>
+      <section class="card card-soft">
+        <p class="meta">Context used</p>
+        <p style="margin-top:8px">Age band: ${esc(c.age)} · Priorities: ${esc(c.priorities)} · Saved dates: ${c.savedDates} · Check-ins: ${c.checkins}</p>
+        <p class="field-help">Only the demo state already saved in this browser. Nothing is shared with a model or server.</p>
+      </section>
+      <section>
+        <h2 style="margin-bottom:12px">Common questions</h2>
+        <div class="guide-questions" id="guide-questions">
+          ${GUIDE_QUESTIONS.map((q) => `<button class="btn guide-q" type="button" data-action="guide-q" data-id="${q.id}" aria-pressed="${guideSelection === q.id}">
+            <span>${esc(q.q)}</span><span class="guide-mark" aria-hidden="true">${guideSelection === q.id ? '−' : '+'}</span>
+          </button>${guideSelection === q.id ? `<div class="card guide-answer" id="guide-answer" aria-live="polite">${guideAnswer(q.id)}</div>` : ''}`).join('')}
+        </div>
+      </section>
+      <p class="fineprint">General education only. For skin symptoms, medication, hormones, surgery or distress about appearance, speak to a qualified professional. Not a substitute for medical care.</p>
+    </div>`;
+  }
+
+  function chooseGuide(id) {
+    guideSelection = id;
+    renderGuide();
+    const heading = $('#guide-answer h3');
+    if (heading) heading.focus({ preventScroll: false });
+  }
+
+  /* ---------- Settings ---------- */
+
+  function renderSettings() {
+    const host = $('#settings-content');
+    if (!host) return;
+    const tz = state.setup.timezone || detectTimezone();
+    host.innerHTML = `<div class="stack-lg">
+      <button class="btn btn-text back-link" data-action="back-today">← Back to today</button>
+
+      <section class="card">
+        <h2>Profile</h2>
+        <label class="field" style="margin-top:16px">
+          <span class="field-label">Timezone</span>
+          <input id="settings-timezone" type="text" maxlength="60" value="${esc(tz)}" spellcheck="false" autocomplete="off">
+        </label>
+        <p class="field-help">Used for Today and Progress dates. Example: Pacific/Auckland.</p>
+        <label class="field">
+          <span class="field-label">Units</span>
+          <select id="settings-units">
+            <option value="metric"${state.settings.units === 'metric' ? ' selected' : ''}>Metric</option>
+            <option value="imperial"${state.settings.units === 'imperial' ? ' selected' : ''}>Imperial</option>
+          </select>
+        </label>
+        <p class="field-help">Units are a stored preference in the demo; no measurements use them yet.</p>
+        <label class="check-row" style="margin-top:16px">
+          <input type="checkbox" id="settings-ai-consent"${state.settings.aiConsent ? ' checked' : ''}>
+          <span>AI analysis consent (live product only)</span>
+        </label>
+        <p class="field-help">The demo never sends a photo or calls a model, so this switch changes nothing here. The live product would need explicit consent each time.</p>
+        <button class="btn btn-secondary btn-block" data-action="open-setup" data-focus-key="settings-setup" style="margin-top:16px">Review setup answers</button>
+      </section>
+
+      <section class="card">
+        <h2>Privacy, plainly</h2>
+        <ul class="stack" style="gap:8px;margin-top:12px;padding-left:24px">
+          <li>All demo data lives in this browser’s localStorage. There is no server, account, email or auth.</li>
+          <li>Only someone using this browser profile or device can see it. Clearing site data removes it.</li>
+          <li>No real photo, credentials or payment details are requested. The Face Check image is a synthetic illustration.</li>
+          <li>This demo does not claim account isolation, multi-user security or live AI. Those are not built.</li>
+          <li>The demo owner cannot access your data because there is no backend. In a live workspace, an owner or admin could access workspace data as described in its policy.</li>
+        </ul>
+      </section>
+
+      <section class="card">
+        <h2>Your data</h2>
+        <p class="lede">Export or delete everything this demo has stored.</p>
+        <div class="stack" style="margin-top:16px">
+          <button class="btn btn-secondary btn-block" data-action="export-all" data-focus-key="settings-export">Export all demo data</button>
+          ${confirmDelete ? `<div class="card card-danger">
+            <p><strong>Delete all demo data?</strong> This removes setup, plans, saved dates and check-ins from this browser. It cannot be undone.</p>
+            <div class="btn-row" style="margin-top:12px">
+              <button class="btn btn-danger" data-action="delete-all-confirm" data-focus-key="delete-confirm">Yes, delete everything</button>
+              <button class="btn btn-text" data-action="delete-all-cancel">Cancel</button>
+            </div>
+          </div>` : `<button class="btn btn-danger btn-block" data-action="delete-all" data-focus-key="settings-delete">Delete all demo data</button>`}
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>Demo status</h2>
+        <dl class="kv">
+          <div class="kv-row"><dt>Data mode</dt><dd>Browser-local sample</dd></div>
+          <div class="kv-row"><dt>Storage</dt><dd>${storageOk ? 'Available' : 'Blocked'}</dd></div>
+          <div class="kv-row"><dt>Accounts / auth</dt><dd>Not built</dd></div>
+          <div class="kv-row"><dt>Live AI / photo upload</dt><dd>Not connected</dd></div>
+          <div class="kv-row"><dt>Product search</dt><dd>Not connected</dd></div>
+          <div class="kv-row"><dt>Payments / CRM</dt><dd>None</dd></div>
+        </dl>
+      </section>
+
+      <p class="fineprint">${DEMO_NOTE}</p>
+    </div>`;
+
+    const tzInput = $('#settings-timezone');
+    if (tzInput) {
+      tzInput.addEventListener('change', () => {
+        const value = tzInput.value.trim();
+        if (!validTimezone(value)) {
+          toast('That timezone was not recognised. Try Pacific/Auckland.');
+          tzInput.value = state.setup.timezone;
+          tzInput.focus();
+          return;
+        }
+        state.setup.timezone = value;
+        save();
+        toast('Timezone saved.');
+        renderSettings();
+      });
+    }
+    const units = $('#settings-units');
+    if (units) {
+      units.addEventListener('change', () => {
+        state.settings.units = units.value;
+        save();
+        toast('Units preference saved.');
+      });
+    }
+    const ai = $('#settings-ai-consent');
+    if (ai) {
+      ai.addEventListener('change', () => {
+        state.settings.aiConsent = ai.checked;
+        save();
+        toast('AI consent preference saved. The demo still sends nothing.');
+      });
+    }
+  }
+
+  function download(filename, payload) {
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+  }
+
+  function exportAll() {
+    download('ascension-pal-demo-data.json', {
+      app: 'Ascension Pal static demo',
+      exportedAt: new Date().toISOString(),
+      note: 'Sample/demo data from browser localStorage. No real account, photo or payment data.',
+      state,
+    });
+    toast('Demo data export started.');
+  }
+
+  function exportNotes() {
+    download('ascension-pal-demo-notes.json', {
+      app: 'Ascension Pal static demo',
+      exportedAt: new Date().toISOString(),
+      note: 'Check-in notes and saved completion dates from this browser. Demo only.',
+      checkins: state.checkins,
+      completions: state.completions,
+    });
+    toast('Check-in notes export started.');
+  }
+
+  function deleteAllData() {
+    state = defaultState();
+    if (storageOk) {
+      try { localStorage.removeItem(KEY); } catch (e) { /* no-op */ }
+    }
+    confirmDelete = false;
+    setupConsent = false;
+    faceFailure = false;
+    guideSelection = null;
+    showView('today');
+    toast('All demo data deleted from this browser.');
+  }
+
+  /* ---------- Events ---------- */
+
+  function bindEvents() {
+    document.addEventListener('click', (event) => {
+      const tab = event.target.closest('.tab');
+      if (tab && tab.dataset.view) {
+        showView(tab.dataset.view);
+        return;
+      }
+
+      const trigger = event.target.closest('[data-action]');
+      if (!trigger) return;
+      const action = trigger.dataset.action;
+      const id = trigger.dataset.id;
+
+      if (action === 'open-settings') showView('settings');
+      else if (action === 'back-today') showView('today');
+      else if (action === 'back-plan') showView('plan');
+      else if (action === 'open-setup') {
+        state.setup.step = state.setup.completed ? 1 : (Number(state.setup.step) || 1);
+        save();
+        showView('setup');
+        syncSetupFields();
+      }
+      else if (action === 'go-plan') showView('plan');
+      else if (action === 'go-face') showView('face');
+      else if (action === 'toggle-done') toggleDone(id);
+      else if (action === 'plan-confirm') confirmPlan();
+      else if (action === 'plan-discard') discardPlan();
+      else if (action === 'plan-build') {
+        if (!state.setup.priorities.length && !state.setup.completed) { showView('setup'); }
+        else buildDraftFromPriorities();
+      }
+      else if (action === 'plan-pause') {
+        const a = state.plan.actions.find((x) => x.id === id);
+        if (a) { a.status = 'paused'; save(); renderCurrent(); toast('Action paused. You can resume it any time.'); }
+      }
+      else if (action === 'plan-resume') {
+        const a = state.plan.actions.find((x) => x.id === id);
+        if (a) { a.status = 'active'; save(); renderCurrent(); toast('Action resumed.'); }
+      }
+      else if (action === 'plan-archive') {
+        const a = state.plan.actions.find((x) => x.id === id);
+        if (a) { a.status = 'archived'; save(); renderCurrent(); toast('Action archived. Its saved dates remain in Progress.'); }
+      }
+      else if (action === 'plan-restore') {
+        const a = state.plan.actions.find((x) => x.id === id);
+        if (!a) return;
+        if (nonArchivedCount() >= 3) { toast('Three actions is the cap. Archive another before restoring.'); return; }
+        a.status = 'active';
+        save();
+        renderCurrent();
+        toast('Action restored.');
+      }
+      else if (action === 'open-products') showView('products');
+      else if (action === 'face-start') runAnalysis(false);
+      else if (action === 'face-skip') {
+        state.face.skippedAt = new Date().toISOString();
+        state.face.results = null;
+        state.face.samplePhoto = false;
+        save();
+        renderCurrent();
+        toast('Photo skipped. Nothing was stored.');
+      }
+      else if (action === 'face-delete') {
+        state.face.results = null;
+        state.face.samplePhoto = false;
+        state.face.skippedAt = null;
+        setupConsent = false;
+        save();
+        renderCurrent();
+        toast('Sample photo and results deleted from this browser.');
+      }
+      else if (action === 'face-rerun' || action === 'face-reset') {
+        state.face.results = null;
+        state.face.samplePhoto = false;
+        state.face.skippedAt = null;
+        faceFailure = false;
+        setupConsent = false;
+        save();
+        renderCurrent();
+      }
+      else if (action === 'face-retry') {
+        faceFailure = false;
+        runAnalysis(false);
+      }
+      else if (action === 'face-create-plan') buildDraftFromFace();
+      else if (action === 'delete-checkin') {
+        state.checkins = state.checkins.filter((c) => c.id !== id);
+        save();
+        renderCurrent();
+        toast('Check-in deleted.');
+      }
+      else if (action === 'export-notes') exportNotes();
+      else if (action === 'export-all') exportAll();
+      else if (action === 'delete-all') { confirmDelete = true; renderSettings(); }
+      else if (action === 'delete-all-cancel') { confirmDelete = false; renderSettings(); }
+      else if (action === 'delete-all-confirm') deleteAllData();
+      else if (action === 'guide-q') chooseGuide(id);
+    });
+
+    $('#setup-back').addEventListener('click', setupBack);
+    $('#setup-skip').addEventListener('click', setupSkip);
+    $('#setup-primary').addEventListener('click', setupNext);
+    $('#setup-load-sample').addEventListener('click', loadSampleProfile);
+
+    $('#setup-form').addEventListener('input', (event) => {
+      const target = event.target;
+      if (target.name === 'priority') return;
+      readSetupInputs();
+      save();
+    });
+
+    $('#setup-form').addEventListener('change', (event) => {
+      const target = event.target;
+      if (target.name === 'priority') {
+        const checked = $$('input[name="priority"]:checked');
+        if (checked.length > 3) {
+          target.checked = false;
+          toast('Choose up to 3 priorities.');
+        }
+        readSetupInputs();
+        save();
+        updatePriorityCount();
+        return;
+      }
+      if (target.id === 'no-cost') {
+        const budget = $('#budget');
+        if (budget) budget.disabled = target.checked;
+      }
+      readSetupInputs();
+      save();
+    });
+
+    $('#settings-btn').addEventListener('click', () => showView('settings'));
+
+    document.addEventListener('submit', (event) => {
+      if (event.target.matches('[data-form="checkin"]')) {
+        event.preventDefault();
+        saveCheckin(event.target);
+      }
+    });
+
+    document.addEventListener('change', (event) => {
+      const input = event.target.closest('[data-edit-field]');
+      if (!input) return;
+      const action = state.plan.actions.find((a) => a.id === input.dataset.editId);
+      if (!action) return;
+      if (input.dataset.editField === 'title') {
+        const value = input.value.trim().slice(0, 90);
+        if (!value) { input.value = action.title; return; }
+        action.title = value;
+      }
+      if (input.dataset.editField === 'day') action.day = input.value;
+      save();
+      const card = input.closest('.plan-card');
+      const heading = card ? card.querySelector('h3') : null;
+      if (heading) heading.textContent = action.title;
+      toast('Action updated and saved.');
+    });
+
+    window.addEventListener('storage', (event) => {
+      if (event.key === KEY) {
+        state = loadState();
+        renderCurrent();
+      }
+    });
+  }
+
+  /* ---------- Boot ---------- */
+
+  function boot() {
+    if (!storageOk) {
+      const warning = $('#storage-warning');
+      if (warning) warning.hidden = false;
+    }
+    bindEvents();
+    syncSetupFields();
+    if (!state.setup.completed) {
+      showView('setup');
+      showSetupStep(setupStep(), { save: false });
+      syncSetupFields();
+    } else {
+      showView('today');
+    }
+  }
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+  else boot();
+})();
