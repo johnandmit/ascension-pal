@@ -608,6 +608,116 @@ def test_sample_profile(page, context, errors):
     print("      sample profile is labelled in setup and check-in; chart starts empty")
 
 
+@scenario("Hair toolkit routine, product and sample check-in persist and delete")
+def test_hair_toolkit(page, context, errors):
+    goto(page)
+    setup(page)
+    page.click('.tab[data-view="plan"]')
+    visible(page, "#view-plan")
+    page.click('[data-action="plan-build"]')
+    visible(page, "#view-plan")
+    page.click('[data-action="plan-confirm"]')
+    wait_text(page, "Plan confirmed")
+    visible(page, "#hair-toolkit")
+    assert_text(page, "Your routine, products and check-ins")
+    assert page.locator("[data-hair-day]").count() >= 7, "routine must list a week of editable steps"
+    assert page.locator('[data-action="hair-product-remove"]').count() == 0
+    assert page.locator('[data-action="hair-checkin-remove"]').count() == 0
+
+    # Routine: add a step to Tuesday and type it in.
+    page.click('[data-action="hair-step-add"][data-day="Tue"]')
+    visible(page, '[data-hair-day="Tue"][data-hair-step="1"]')
+    page.fill('[data-hair-day="Tue"][data-hair-step="1"]', "Scalp massage for one minute")
+    page.wait_for_timeout(80)
+    data = stored(page)
+    tue = next(d for d in data["hair"]["routine"] if d["day"] == "Tue")
+    assert tue["steps"] == ["Rinse with water", "Scalp massage for one minute"], tue
+
+    # Product journal: add one with a sample haircut reference.
+    page.fill("#hair-product-name", "Cedarwood daily shampoo")
+    page.select_option("#hair-product-type", "shampoo")
+    page.fill("#hair-product-note", "Two pumps, wash and rinse")
+    page.select_option("#hair-product-haircut", "sample-crop")
+    page.click('[data-form="hair-product"] button[type="submit"]')
+    wait_text(page, "Cedarwood daily shampoo")
+    assert_text(page, "Two pumps, wash and rinse")
+    assert_text(page, "Sample — textured crop")
+    data = stored(page)
+    assert len(data["hair"]["products"]) == 1, data["hair"]["products"]
+    product = data["hair"]["products"][0]
+    product_id = product["id"]
+    assert product["name"] == "Cedarwood daily shampoo" and product["haircut"] == "sample-crop", product
+    assert page.locator('[data-action="hair-product-remove"]').count() == 1
+
+    # Hair check-in: attach the generated SAMPLE photo placeholder.
+    checkin_date = page.input_value("#hair-checkin-date")
+    page.fill("#hair-checkin-note", "Scalp felt calm after the wash.")
+    page.check("#hair-checkin-photo")
+    page.click('[data-form="hair-checkin"] button[type="submit"]')
+    wait_text(page, "Scalp felt calm after the wash.")
+    assert_text(page, "SAMPLE photo")
+    assert page.locator("#hair-toolkit svg").count() >= 1, "sample photo placeholder SVG missing"
+    data = stored(page)
+    assert len(data["hair"]["checkins"]) == 1, data["hair"]["checkins"]
+    checkin = data["hair"]["checkins"][0]
+    checkin_id = checkin["id"]
+    assert checkin["samplePhoto"] is True and checkin["date"] == checkin_date, checkin
+    assert checkin["note"] == "Scalp felt calm after the wash.", checkin
+    shot(page, "17-hair-toolkit-390.png")
+
+    # All three survive a full reload with their text intact.
+    page.reload(wait_until="domcontentloaded")
+    visible(page, "#view-today")
+    page.click('.tab[data-view="plan"]')
+    visible(page, "#view-plan")
+    wait_text(page, "Plan confirmed")
+    visible(page, "#hair-toolkit")
+    assert page.input_value('[data-hair-day="Tue"][data-hair-step="1"]') == "Scalp massage for one minute"
+    assert_text(page, "Cedarwood daily shampoo")
+    assert_text(page, "Sample — textured crop")
+    assert_text(page, "Scalp felt calm after the wash.")
+    assert_text(page, "SAMPLE photo")
+    assert page.locator(f'[data-action="hair-product-remove"][data-id="{product_id}"]').count() == 1
+    assert page.locator(f'[data-action="hair-checkin-remove"][data-id="{checkin_id}"]').count() == 1
+    print("      routine step, product and sample check-in survived reload")
+
+    # Remove one item in each section.
+    page.click('[data-action="hair-step-remove"][data-day="Tue"][data-step="1"]')
+    page.wait_for_timeout(80)
+    tue = next(d for d in stored(page)["hair"]["routine"] if d["day"] == "Tue")
+    assert tue["steps"] == ["Rinse with water"], tue
+    assert page.locator('[data-hair-day="Tue"][data-hair-step="1"]').count() == 0
+
+    page.click(f'[data-action="hair-product-remove"][data-id="{product_id}"]')
+    page.wait_for_timeout(80)
+    assert stored(page)["hair"]["products"] == []
+    assert "Cedarwood daily shampoo" not in page.locator("#hair-toolkit").inner_text()
+
+    page.click(f'[data-action="hair-checkin-remove"][data-id="{checkin_id}"]')
+    page.wait_for_timeout(80)
+    data = stored(page)
+    assert data["hair"]["checkins"] == []
+    assert "Scalp felt calm after the wash." not in page.locator("#hair-toolkit").inner_text()
+
+    # Deletions survive reload; the routine keeps only the seeded Tuesday step.
+    page.reload(wait_until="domcontentloaded")
+    visible(page, "#view-today")
+    page.click('.tab[data-view="plan"]')
+    visible(page, "#hair-toolkit")
+    data = stored(page)
+    tue = next(d for d in data["hair"]["routine"] if d["day"] == "Tue")
+    assert tue["steps"] == ["Rinse with water"], tue
+    assert data["hair"]["products"] == [] and data["hair"]["checkins"] == [], data["hair"]
+    assert page.input_value('[data-hair-day="Tue"][data-hair-step="0"]') == "Rinse with water"
+    assert page.locator('[data-action="hair-product-remove"]').count() == 0
+    assert page.locator('[data-action="hair-checkin-remove"]').count() == 0
+    assert_text(page, "No products saved yet")
+    assert_text(page, "No check-ins yet")
+    assert not errors, errors
+    shot(page, "17b-hair-toolkit-after-remove-390.png")
+    print("      removals persisted; Tuesday routine is back to the seeded step only")
+
+
 @scenario("Guide is honest, products are not fabricated, export/delete work")
 def test_guide_settings_products(page, context, errors):
     goto(page)
@@ -697,6 +807,7 @@ def main():
                 test_320,
                 test_progress,
                 test_sample_profile,
+                test_hair_toolkit,
                 test_guide_settings_products,
                 test_static,
             ):

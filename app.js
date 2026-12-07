@@ -25,6 +25,34 @@
   const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
   const BEST_TIMES = { morning: 'Morning', lunch: 'Lunch', evening: 'Evening' };
 
+  // Hair toolkit fixtures. Starting routine steps are editable examples, not advice.
+  const DEFAULT_HAIR_STEPS = {
+    Mon: ['Wash with shampoo', 'Condition mid-lengths'],
+    Tue: ['Rinse with water'],
+    Wed: ['Wash with shampoo'],
+    Thu: ['Rinse with water'],
+    Fri: ['Wash with shampoo', 'Condition mid-lengths'],
+    Sat: ['Rinse with water'],
+    Sun: ['Condition and air dry'],
+  };
+  const HAIR_PRODUCT_TYPES = [
+    { value: 'shampoo', label: 'Shampoo' },
+    { value: 'conditioner', label: 'Conditioner' },
+    { value: 'styling', label: 'Styling product' },
+    { value: 'leave-in', label: 'Leave-in product' },
+    { value: 'tool', label: 'Comb or brush' },
+    { value: 'other', label: 'Other' },
+  ];
+  const HAIRCUT_REFS = [
+    { value: '', label: 'No haircut reference' },
+    { value: 'written-short-back', label: 'Written — short back and sides' },
+    { value: 'written-textured-top', label: 'Written — textured top, tight sides' },
+    { value: 'written-longer-top', label: 'Written — longer top, blended sides' },
+    { value: 'sample-crop', label: 'Sample — textured crop' },
+    { value: 'sample-side-part', label: 'Sample — classic side part' },
+    { value: 'sample-buzz', label: 'Sample — buzz cut' },
+  ];
+
   const PRIORITY_ACTIONS = {
     skin: { title: 'Gentle evening cleanse', why: 'A small skin routine is easier to repeat than a long one.' },
     hair: { title: 'Wash and condition twice a week', why: 'A simple wash routine keeps hair looking deliberate.' },
@@ -133,6 +161,11 @@
       plan: { status: 'none', actions: [], createdAt: null, confirmedAt: null },
       completions: {},
       checkins: [],
+      hair: {
+        routine: defaultHairRoutine(),
+        products: [],
+        checkins: [],
+      },
       sampleProfile: false,
     };
   }
@@ -173,6 +206,13 @@
         },
         completions: parsed.completions && typeof parsed.completions === 'object' ? parsed.completions : {},
         checkins: Array.isArray(parsed.checkins) ? parsed.checkins : [],
+        hair: {
+          routine: normalizeHairRoutine(parsed.hair && parsed.hair.routine),
+          products: (parsed.hair && Array.isArray(parsed.hair.products) ? parsed.hair.products : [])
+            .filter((p) => p && typeof p === 'object'),
+          checkins: (parsed.hair && Array.isArray(parsed.hair.checkins) ? parsed.hair.checkins : [])
+            .filter((c) => c && typeof c === 'object'),
+        },
       };
     } catch (e) { return base; }
   }
@@ -838,6 +878,7 @@
         </div>
       </section>`);
       parts.push(`<p class="fineprint">Live products are not connected in this demo. No prices or retailer links are invented.</p>`);
+      parts.push(hairToolkitHTML());
       host.innerHTML = parts.join('') + '</div>';
       return;
     }
@@ -882,6 +923,7 @@
       </details>`);
     }
 
+    parts.push(hairToolkitHTML());
     host.innerHTML = parts.join('') + '</div>';
   }
 
@@ -970,6 +1012,225 @@
     else delete state.completions[date];
     save();
     renderCurrent();
+  }
+
+  /* ---------- Hair toolkit ---------- */
+
+  function defaultHairRoutine() {
+    return DAYS.map((day) => ({ day, steps: (DEFAULT_HAIR_STEPS[day] || []).slice() }));
+  }
+
+  function normalizeHairRoutine(raw) {
+    const base = defaultHairRoutine();
+    if (!Array.isArray(raw)) return base;
+    return base.map((entry) => {
+      const saved = raw.find((item) => item && item.day === entry.day);
+      if (!saved || !Array.isArray(saved.steps)) return entry;
+      return {
+        day: entry.day,
+        steps: saved.steps.slice(0, 8).map((step) => String(step == null ? '' : step).slice(0, 90)),
+      };
+    });
+  }
+
+  function hairTypeLabel(value) {
+    const found = HAIR_PRODUCT_TYPES.find((t) => t.value === value);
+    return found ? found.label : 'Other';
+  }
+
+  function hairSampleSVG() {
+    return `<svg viewBox="0 0 96 96" role="img" aria-label="Sample hair photo placeholder, generated in this browser, not a real person">
+      <rect x="3" y="3" width="90" height="90" rx="12" fill="#1f2124" stroke="#30343a"></rect>
+      <path d="M48 20c15 0 24 11 24 26 0 6-2 11-5 14v-9c0-9-7-16-19-16s-19 7-19 16v9c-3-3-5-8-5-14 0-15 9-26 24-26Z" fill="none" stroke="#c9ccd1" stroke-width="2" stroke-linejoin="round"></path>
+      <path d="M31 52c3 14 10 21 17 21s14-7 17-21" fill="none" stroke="#9aa0a8" stroke-width="2" stroke-linecap="round"></path>
+      <path d="M13 13h10M13 13v10M83 13H73M83 13v10" fill="none" stroke="#9aa0a8" stroke-width="2" stroke-linecap="round"></path>
+    </svg>`;
+  }
+
+  function hairDayCard(entry) {
+    const steps = entry.steps.map((step, index) => `<div class="hair-step-row">
+      <input type="text" maxlength="90" value="${esc(step)}" data-hair-day="${esc(entry.day)}" data-hair-step="${index}" aria-label="${esc(entry.day)} step ${index + 1}">
+      <button class="btn btn-text btn-sm" type="button" data-action="hair-step-remove" data-day="${esc(entry.day)}" data-step="${index}" data-focus-key="hair-remove-${esc(entry.day)}-${index}" aria-label="Remove ${esc(entry.day)} step ${index + 1}">Remove</button>
+    </div>`).join('');
+    return `<article class="card-soft hair-day">
+      <div class="section-head"><h3>${esc(entry.day)}</h3><span class="pill">${entry.steps.length} step${entry.steps.length === 1 ? '' : 's'}</span></div>
+      ${entry.steps.length ? `<div class="stack" style="gap:8px">${steps}</div>` : '<p class="field-help">No steps for this day yet.</p>'}
+      <button class="btn btn-secondary btn-sm" type="button" data-action="hair-step-add" data-day="${esc(entry.day)}" data-focus-key="hair-add-${esc(entry.day)}">Add a step to ${esc(entry.day)}</button>
+    </article>`;
+  }
+
+  function hairProductItem(product) {
+    const ref = HAIRCUT_REFS.find((r) => r.value === (product.haircut || ''));
+    return `<div class="item">
+      <div class="item-body">
+        <p class="item-date">${esc(hairTypeLabel(product.type))}</p>
+        <p class="item-text"><strong>${esc(product.name)}</strong></p>
+        ${product.note ? `<p class="item-text">${esc(product.note)}</p>` : ''}
+        <p class="item-date">Haircut reference: ${esc(ref ? ref.label : 'No haircut reference')}</p>
+      </div>
+      <button class="btn btn-text" type="button" data-action="hair-product-remove" data-id="${esc(product.id)}" data-focus-key="hair-product-${esc(product.id)}" aria-label="Remove ${esc(product.name)} from the product journal">Remove</button>
+    </div>`;
+  }
+
+  function hairCheckinItem(checkin) {
+    return `<div class="item">
+      <div class="item-body">
+        <p class="item-date">${esc(formatLong(checkin.date))}${checkin.samplePhoto ? ' <span class="pill pill-warn">SAMPLE photo</span>' : ''}</p>
+        ${checkin.note ? `<p class="item-text">${esc(checkin.note)}</p>` : '<p class="item-text">No note added.</p>'}
+        ${checkin.samplePhoto ? `<figure class="hair-photo">${hairSampleSVG()}<figcaption>Sample placeholder generated in this browser. Not a real photo.</figcaption></figure>` : ''}
+      </div>
+      <button class="btn btn-text" type="button" data-action="hair-checkin-remove" data-id="${esc(checkin.id)}" data-focus-key="hair-checkin-${esc(checkin.id)}" aria-label="Delete hair check-in from ${esc(formatLong(checkin.date))}">Delete</button>
+    </div>`;
+  }
+
+  function hairToolkitHTML() {
+    const routine = state.hair.routine;
+    const products = state.hair.products;
+    const checkins = state.hair.checkins.slice().sort((a, b) => (a.date < b.date ? 1 : -1));
+    return `<section id="hair-toolkit" class="stack-lg">
+      <section class="card">
+        <p class="meta">Hair toolkit</p>
+        <h2 style="margin-top:8px">Your routine, products and check-ins</h2>
+        <p class="lede">A local record you fill in yourself. It does not assess or score your hair; every entry is yours.</p>
+        <p class="field-help">Saved in this browser with the rest of the demo. No account, no network call and no real photo.</p>
+        ${isUnder18() ? '<p class="fineprint">Under-18 mode: this stays a record you fill in. No product or cosmetic recommendations are given here.</p>' : ''}
+      </section>
+
+      <section class="card">
+        <div class="section-head"><h2>Weekly hair routine</h2><span class="pill">7 days</span></div>
+        <p class="lede">Starting steps are editable examples. Changes save in this browser as you type.</p>
+        <div class="stack" style="margin-top:16px">${routine.map((entry) => hairDayCard(entry)).join('')}</div>
+      </section>
+
+      <section class="card">
+        <div class="section-head"><h2>Product journal</h2><span class="pill">${products.length} saved</span></div>
+        <p class="lede">Your own notes on what you use and how. Nothing is searched, priced or linked in this demo.</p>
+        <form data-form="hair-product" novalidate style="margin-top:16px">
+          <label class="field" style="margin-top:0">
+            <span class="field-label">Product name</span>
+            <input id="hair-product-name" name="name" type="text" maxlength="60" placeholder="e.g. Daily shampoo" autocomplete="off">
+          </label>
+          <label class="field">
+            <span class="field-label">Type</span>
+            <select id="hair-product-type" name="type">
+              ${HAIR_PRODUCT_TYPES.map((t) => `<option value="${esc(t.value)}">${esc(t.label)}</option>`).join('')}
+            </select>
+          </label>
+          <label class="field">
+            <span class="field-label">Usage note</span>
+            <textarea id="hair-product-note" name="note" maxlength="200" placeholder="e.g. Two pumps, wash and rinse"></textarea>
+          </label>
+          <label class="field">
+            <span class="field-label">Haircut reference (optional)</span>
+            <select id="hair-product-haircut" name="haircut">
+              ${HAIRCUT_REFS.map((r) => `<option value="${esc(r.value)}">${esc(r.label)}</option>`).join('')}
+            </select>
+          </label>
+          <p class="field-error" id="hair-product-error" hidden>Add a product name before saving.</p>
+          <button class="btn btn-primary btn-block" type="submit" data-focus-key="hair-product-add" style="margin-top:16px">Add to product journal</button>
+        </form>
+        ${products.length ? `<div class="item-list">${products.map((p) => hairProductItem(p)).join('')}</div>` : '<p class="lede">No products saved yet. Add one above; nothing is invented for you.</p>'}
+      </section>
+
+      <section class="card">
+        <div class="section-head"><h2>Hair check-ins</h2><span class="pill">${checkins.length} saved</span></div>
+        <p class="lede">A dated note on how the week went. The note and the sample photo placeholder are both optional.</p>
+        <form data-form="hair-checkin" novalidate style="margin-top:16px">
+          <label class="field" style="margin-top:0">
+            <span class="field-label">Date</span>
+            <input id="hair-checkin-date" name="date" type="date" max="${esc(todayISO())}" value="${esc(todayISO())}">
+          </label>
+          <label class="field">
+            <span class="field-label">Note (optional)</span>
+            <textarea id="hair-checkin-note" name="note" maxlength="300" placeholder="e.g. Routine felt manageable this week"></textarea>
+          </label>
+          <label class="check-row">
+            <input type="checkbox" id="hair-checkin-photo">
+            <span>Attach a SAMPLE photo placeholder (generated in this browser, not a real photo)</span>
+          </label>
+          <button class="btn btn-primary btn-block" type="submit" data-focus-key="hair-checkin-add" style="margin-top:16px">Save hair check-in</button>
+        </form>
+        ${checkins.length ? `<div class="item-list">${checkins.map((c) => hairCheckinItem(c)).join('')}</div>` : '<p class="lede">No check-ins yet. One appears here only after you save it.</p>'}
+      </section>
+    </section>`;
+  }
+
+  function addHairStep(day) {
+    const entry = state.hair.routine.find((d) => d.day === day);
+    if (!entry) return;
+    if (entry.steps.length >= 8) {
+      toast('A day can hold at most eight steps.');
+      return;
+    }
+    entry.steps.push('');
+    save();
+    renderCurrent();
+    const input = document.querySelector(`[data-hair-day="${day}"][data-hair-step="${entry.steps.length - 1}"]`);
+    if (input) input.focus({ preventScroll: true });
+  }
+
+  function removeHairStep(day, index) {
+    const entry = state.hair.routine.find((d) => d.day === day);
+    if (!entry || !Number.isInteger(index) || index < 0 || index >= entry.steps.length) return;
+    entry.steps.splice(index, 1);
+    save();
+    renderCurrent();
+    toast('Routine step removed.');
+  }
+
+  function removeHairProduct(id) {
+    state.hair.products = state.hair.products.filter((p) => p.id !== id);
+    save();
+    renderCurrent();
+    toast('Product removed from the journal.');
+  }
+
+  function removeHairCheckin(id) {
+    state.hair.checkins = state.hair.checkins.filter((c) => c.id !== id);
+    save();
+    renderCurrent();
+    toast('Hair check-in deleted.');
+  }
+
+  function saveHairProduct() {
+    const nameEl = $('#hair-product-name');
+    const typeEl = $('#hair-product-type');
+    const noteEl = $('#hair-product-note');
+    const refEl = $('#hair-product-haircut');
+    const error = $('#hair-product-error');
+    const name = nameEl ? nameEl.value.trim().slice(0, 60) : '';
+    if (!name) {
+      if (error) error.hidden = false;
+      if (nameEl) nameEl.focus();
+      return;
+    }
+    state.hair.products.push({
+      id: uid('hair-product'),
+      name,
+      type: typeEl ? typeEl.value : 'other',
+      note: noteEl ? noteEl.value.trim().slice(0, 200) : '',
+      haircut: refEl ? refEl.value : '',
+      addedAt: new Date().toISOString(),
+    });
+    save();
+    renderCurrent();
+    toast('Product saved in this browser.');
+  }
+
+  function saveHairCheckin() {
+    const dateEl = $('#hair-checkin-date');
+    const noteEl = $('#hair-checkin-note');
+    const photoEl = $('#hair-checkin-photo');
+    const iso = dateEl && /^\d{4}-\d{2}-\d{2}$/.test(dateEl.value) ? dateEl.value : todayISO();
+    state.hair.checkins.push({
+      id: uid('hair-checkin'),
+      date: iso,
+      note: noteEl ? noteEl.value.trim().slice(0, 300) : '',
+      samplePhoto: !!(photoEl && photoEl.checked),
+    });
+    save();
+    renderCurrent();
+    toast('Hair check-in saved in this browser.');
   }
 
   /* ---------- Products ---------- */
@@ -1522,6 +1783,10 @@
       else if (action === 'delete-all-cancel') { confirmDelete = false; renderSettings(); }
       else if (action === 'delete-all-confirm') deleteAllData();
       else if (action === 'guide-q') chooseGuide(id);
+      else if (action === 'hair-step-add') addHairStep(trigger.dataset.day);
+      else if (action === 'hair-step-remove') removeHairStep(trigger.dataset.day, Number(trigger.dataset.step));
+      else if (action === 'hair-product-remove') removeHairProduct(id);
+      else if (action === 'hair-checkin-remove') removeHairCheckin(id);
     });
 
     $('#setup-back').addEventListener('click', setupBack);
@@ -1563,7 +1828,24 @@
       if (event.target.matches('[data-form="checkin"]')) {
         event.preventDefault();
         saveCheckin(event.target);
+      } else if (event.target.matches('[data-form="hair-product"]')) {
+        event.preventDefault();
+        saveHairProduct();
+      } else if (event.target.matches('[data-form="hair-checkin"]')) {
+        event.preventDefault();
+        saveHairCheckin();
       }
+    });
+
+    document.addEventListener('input', (event) => {
+      const input = event.target.closest('[data-hair-day]');
+      if (!input) return;
+      const entry = state.hair.routine.find((d) => d.day === input.dataset.hairDay);
+      if (!entry) return;
+      const index = Number(input.dataset.hairStep);
+      if (!Number.isInteger(index) || index < 0 || index >= entry.steps.length) return;
+      entry.steps[index] = input.value.slice(0, 90);
+      save();
     });
 
     document.addEventListener('change', (event) => {

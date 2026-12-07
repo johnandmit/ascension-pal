@@ -744,6 +744,30 @@ details[open] > summary { margin-bottom: var(--s1); }
 .kv-row dt { color: var(--muted); }
 .kv-row dd { margin: 0; text-align: right; overflow-wrap: anywhere; }
 
+/* Hair toolkit */
+.hair-day { display: flex; flex-direction: column; gap: var(--s2); }
+.hair-day .section-head { margin-bottom: 0; }
+.hair-step-row { display: flex; align-items: center; gap: var(--s2); }
+.hair-step-row input {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 44px;
+  padding: var(--s2) var(--s3);
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  font-family: inherit;
+  font-size: var(--fs-md);
+  line-height: 1.4;
+}
+.hair-step-row input::placeholder { color: #7c828a; }
+.hair-step-row input:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.hair-step-row .btn-text { flex: 0 0 auto; }
+.hair-photo { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s3); margin: var(--s2) 0 0; }
+.hair-photo svg { width: 72px; height: 72px; display: block; flex: 0 0 auto; }
+.hair-photo figcaption { flex: 1 1 140px; min-width: 0; font-size: var(--fs-sm); color: var(--muted); line-height: 1.45; }
+
 /* Tabs */
 .tabbar {
   position: fixed;
