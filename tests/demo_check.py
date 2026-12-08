@@ -770,6 +770,172 @@ def test_today_hair_entry(page, context, errors):
     print("      hair section placement:", placement)
 
 
+@scenario("Diet meal board edits persist after reload")
+def test_diet_board(page, context, errors):
+    goto(page)
+    setup(page)
+    visible(page, "#view-today")
+    assert_text(page, "Diet tracker")
+    card_order = page.evaluate(
+        """() => {
+            const cards = [...document.querySelectorAll('#today-content section.card')];
+            return {
+                diet: cards.findIndex(c => c.innerText.includes('Diet tracker')),
+                hair: cards.findIndex(c => c.innerText.includes('Hair tracker')),
+            };
+        }"""
+    )
+    assert 0 <= card_order["diet"] < card_order["hair"], f"diet card must sit above the hair card: {card_order}"
+    assert_text(page, "Meals planned 0 of 28")
+
+    page.click('.tab[data-view="plan"]')
+    visible(page, "#diet-toolkit")
+    assert_text(page, "Diet toolkit")
+    assert_text(page, "Meal plan")
+    assert_text(page, "Hydration and energy")
+    assert_text(page, "Shopping list")
+    assert page.locator('[data-form="diet-day"]').count() == 7, "meal board must show seven days"
+    assert page.locator('[data-form="diet-day"] input[type="text"]').count() == 28, "four meals per day"
+    for label in ("Breakfast", "Lunch", "Dinner", "Snack"):
+        assert page.locator("#diet-toolkit .field-label", has_text=label).count() == 7, label
+
+    toolkit_text = page.locator("#diet-toolkit").inner_text().lower()
+    for word in ("calorie", "kcal", "bmi", "weight", "restriction", "target"):
+        assert word not in toolkit_text, f"diet toolkit copy must not mention {word}"
+
+    meals = {
+        "breakfast": "Oats and fruit",
+        "lunch": "Sandwich and salad",
+        "dinner": "Rice and vegetables",
+        "snack": "Yoghurt",
+    }
+    for meal, value in meals.items():
+        page.fill(f"#diet-mon-{meal}", value)
+    page.click('[data-form="diet-day"][data-day="mon"] button[type="submit"]')
+    wait_text(page, "Mon meal plan saved in this browser")
+
+    data = stored(page)
+    assert data["diet"]["board"]["mon"] == meals, data["diet"]["board"]["mon"]
+    empty_day = {"breakfast": "", "lunch": "", "dinner": "", "snack": ""}
+    assert data["diet"]["board"]["tue"] == empty_day, data["diet"]["board"]["tue"]
+    assert page.locator("#diet-toolkit .pill", has_text="4 of 28 planned").first.is_visible()
+    shot(page, "19-diet-board-390.png")
+
+    page.reload(wait_until="domcontentloaded")
+    visible(page, "#view-today")
+    assert_text(page, "Meals planned 4 of 28")
+    page.click('.tab[data-view="plan"]')
+    visible(page, "#diet-toolkit")
+    for meal, value in meals.items():
+        assert page.input_value(f"#diet-mon-{meal}") == value, meal
+    print("      Monday board survived reload:", meals)
+
+
+@scenario("Diet hydration and shopping persist and delete")
+def test_diet_hydration_shopping(page, context, errors):
+    goto(page)
+    setup(page)
+    page.click('.tab[data-view="plan"]')
+    visible(page, "#diet-toolkit")
+
+    today = page.input_value("#diet-hydration-date")
+    page.fill("#diet-hydration-glasses", "7")
+    page.select_option("#diet-hydration-energy", "4")
+    page.fill("#diet-hydration-note", "Felt steady after a walk")
+    page.click('[data-form="diet-hydration"] button[type="submit"]')
+    wait_text(page, "Felt steady after a walk")
+    data = stored(page)
+    assert len(data["diet"]["hydration"]) == 1, data["diet"]["hydration"]
+    entry = data["diet"]["hydration"][0]
+    assert entry["date"] == today and entry["glasses"] == 7 and entry["energy"] == 4, entry
+    assert entry["note"] == "Felt steady after a walk", entry
+    hydration_id = entry["id"]
+
+    page.fill("#diet-shopping-text", "Oats")
+    page.click('[data-form="diet-shopping"] button[type="submit"]')
+    wait_text(page, "Shopping item added")
+    data = stored(page)
+    assert len(data["diet"]["shopping"]) == 1, data["diet"]["shopping"]
+    item = data["diet"]["shopping"][0]
+    assert item["text"] == "Oats" and item["done"] is False, item
+    item_id = item["id"]
+    assert page.locator("#diet-toolkit .pill", has_text="1 of 1 left").first.is_visible()
+    shot(page, "20-diet-hydration-shopping-390.png")
+
+    page.reload(wait_until="domcontentloaded")
+    visible(page, "#view-today")
+    assert_text(page, "7 glasses of water today")
+    assert_text(page, "Energy 4 of 5")
+    assert_text(page, "1 shopping item left")
+    assert page.locator("#today-content section.card", has_text="Diet tracker").first.is_visible()
+
+    page.click('[data-action="open-diet"]')
+    visible(page, "#view-plan")
+    visible(page, "#diet-toolkit")
+    page.wait_for_function(
+        """() => {
+            const r = document.getElementById('diet-toolkit').getBoundingClientRect();
+            return r.bottom > 0 && r.top < window.innerHeight;
+        }""",
+        timeout=4000,
+    )
+    placement = page.evaluate(
+        """() => {
+            const section = document.getElementById('diet-toolkit');
+            const r = section.getBoundingClientRect();
+            const heading = section.querySelector('h2').getBoundingClientRect();
+            return {
+                top: Math.round(r.top), height: window.innerHeight, scrollY: Math.round(window.scrollY),
+                headingTop: Math.round(heading.top), headingBottom: Math.round(heading.bottom),
+            };
+        }"""
+    )
+    assert -1 <= placement["top"] < placement["height"], placement
+    assert -1 <= placement["headingTop"] and placement["headingBottom"] <= placement["height"], placement
+    assert placement["scrollY"] > 0, f"diet toolkit did not scroll into view: {placement}"
+    assert page.locator('.tab[data-view="plan"]').get_attribute("aria-current") == "page"
+    assert page.locator("#diet-hydration-note").is_visible()
+    assert page.locator("#diet-shopping-text").is_visible()
+    assert_text(page, "Felt steady after a walk")
+    print("      today status and open-diet placement:", {k: placement[k] for k in ("top", "scrollY")})
+
+    # Tick the item, then reload to prove the tick persisted.
+    page.click(f'[data-action="diet-shopping-toggle"][data-id="{item_id}"]')
+    page.wait_for_timeout(80)
+    assert stored(page)["diet"]["shopping"][0]["done"] is True
+    assert page.locator(f'[data-action="diet-shopping-toggle"][data-id="{item_id}"]').is_checked()
+    page.reload(wait_until="domcontentloaded")
+    visible(page, "#view-today")
+    assert_text(page, "0 shopping items left")
+    page.click('.tab[data-view="plan"]')
+    visible(page, "#diet-toolkit")
+    assert page.locator(f'[data-action="diet-shopping-toggle"][data-id="{item_id}"]').is_checked()
+
+    # Delete both, confirm they are gone.
+    page.click(f'[data-action="diet-hydration-remove"][data-id="{hydration_id}"]')
+    page.wait_for_timeout(80)
+    assert stored(page)["diet"]["hydration"] == []
+    assert "Felt steady after a walk" not in page.locator("#diet-toolkit").inner_text()
+    page.click(f'[data-action="diet-shopping-remove"][data-id="{item_id}"]')
+    page.wait_for_timeout(80)
+    assert stored(page)["diet"]["shopping"] == []
+    assert "Oats" not in page.locator("#diet-toolkit").inner_text()
+
+    page.reload(wait_until="domcontentloaded")
+    visible(page, "#view-today")
+    assert_text(page, "0 glasses of water today")
+    assert_text(page, "0 shopping items left")
+    page.click('.tab[data-view="plan"]')
+    visible(page, "#diet-toolkit")
+    assert page.locator('[data-action="diet-hydration-remove"]').count() == 0
+    assert page.locator('[data-action="diet-shopping-remove"]').count() == 0
+    data = stored(page)
+    assert data["diet"]["hydration"] == [] and data["diet"]["shopping"] == [], data["diet"]
+    assert_text(page, "No entries yet")
+    assert_text(page, "Nothing on the list yet")
+    print("      hydration and shopping entries persisted, ticked and deleted cleanly")
+
+
 @scenario("Guide is honest, products are not fabricated, export/delete work")
 def test_guide_settings_products(page, context, errors):
     goto(page)
@@ -861,6 +1027,8 @@ def main():
                 test_sample_profile,
                 test_hair_toolkit,
                 test_today_hair_entry,
+                test_diet_board,
+                test_diet_hydration_shopping,
                 test_guide_settings_products,
                 test_static,
             ):

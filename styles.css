@@ -768,6 +768,15 @@ details[open] > summary { margin-bottom: var(--s1); }
 .hair-photo svg { width: 72px; height: 72px; display: block; flex: 0 0 auto; }
 .hair-photo figcaption { flex: 1 1 140px; min-width: 0; font-size: var(--fs-sm); color: var(--muted); line-height: 1.45; }
 
+/* Diet toolkit */
+.diet-day { display: flex; flex-direction: column; gap: var(--s3); }
+.diet-day .section-head { margin-bottom: 0; }
+.diet-meal-fields { display: flex; flex-direction: column; gap: var(--s2); }
+.diet-meal-fields .field { margin-top: 0; }
+.diet-meal-fields .field-label { margin-bottom: var(--s1); }
+.diet-meal-fields .field input { min-height: 44px; }
+.diet-done { color: var(--muted); text-decoration: line-through; }
+
 /* Tabs */
 .tabbar {
   position: fixed;

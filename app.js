@@ -53,6 +53,23 @@
     { value: 'sample-buzz', label: 'Sample — buzz cut' },
   ];
 
+  // Diet toolkit fixtures. The board, journal and list start empty; every entry is yours.
+  const DIET_DAYS = [
+    { key: 'mon', label: 'Mon' },
+    { key: 'tue', label: 'Tue' },
+    { key: 'wed', label: 'Wed' },
+    { key: 'thu', label: 'Thu' },
+    { key: 'fri', label: 'Fri' },
+    { key: 'sat', label: 'Sat' },
+    { key: 'sun', label: 'Sun' },
+  ];
+  const DIET_MEALS = [
+    { key: 'breakfast', label: 'Breakfast', placeholder: 'e.g. Oats and fruit' },
+    { key: 'lunch', label: 'Lunch', placeholder: 'e.g. Sandwich and salad' },
+    { key: 'dinner', label: 'Dinner', placeholder: 'e.g. Rice and vegetables' },
+    { key: 'snack', label: 'Snack', placeholder: 'e.g. Yoghurt' },
+  ];
+
   const PRIORITY_ACTIONS = {
     skin: { title: 'Gentle evening cleanse', why: 'A small skin routine is easier to repeat than a long one.' },
     hair: { title: 'Wash and condition twice a week', why: 'A simple wash routine keeps hair looking deliberate.' },
@@ -166,6 +183,11 @@
         products: [],
         checkins: [],
       },
+      diet: {
+        board: defaultDietBoard(),
+        hydration: [],
+        shopping: [],
+      },
       sampleProfile: false,
     };
   }
@@ -212,6 +234,11 @@
             .filter((p) => p && typeof p === 'object'),
           checkins: (parsed.hair && Array.isArray(parsed.hair.checkins) ? parsed.hair.checkins : [])
             .filter((c) => c && typeof c === 'object'),
+        },
+        diet: {
+          board: normalizeDietBoard(parsed.diet && parsed.diet.board),
+          hydration: normalizeDietHydration(parsed.diet && parsed.diet.hydration),
+          shopping: normalizeDietShopping(parsed.diet && parsed.diet.shopping),
         },
       };
     } catch (e) { return base; }
@@ -532,6 +559,32 @@
     return `Routine ${days} of 7 days · ${products} product${products === 1 ? '' : 's'} saved · ${checkins} check-in${checkins === 1 ? '' : 's'} saved.`;
   }
 
+  function dietPlannedMeals() {
+    return DIET_DAYS.reduce((count, day) => count + DIET_MEALS
+      .filter((meal) => String((state.diet.board[day.key] || {})[meal.key] || '').trim()).length, 0);
+  }
+
+  function dietTodayEntry() {
+    const iso = todayISO();
+    const matches = state.diet.hydration.filter((entry) => entry.date === iso);
+    return matches.length ? matches[matches.length - 1] : null;
+  }
+
+  function dietShoppingLeft() {
+    return state.diet.shopping.filter((item) => !item.done).length;
+  }
+
+  function dietStatusLine() {
+    const planned = dietPlannedMeals();
+    const today = dietTodayEntry();
+    const glasses = today ? today.glasses : 0;
+    const energy = today ? `${today.energy} of 5` : 'not logged';
+    const left = dietShoppingLeft();
+    const glassWord = glasses === 1 ? 'glass' : 'glasses';
+    const itemWord = left === 1 ? 'item' : 'items';
+    return `Meals planned ${planned} of 28 · ${glasses} ${glassWord} of water today · Energy ${energy} · ${left} shopping ${itemWord} left.`;
+  }
+
   function renderToday() {
     const host = $('#today-content');
     if (!host) return;
@@ -566,6 +619,12 @@
         <div class="section-head"><h2>Your demo setup</h2><span class="pill${state.sampleProfile ? ' pill-warn' : ''}">${state.sampleProfile ? 'Sample profile' : 'Saved'}</span></div>
         <div class="badge-list badge-grid">${chips.map((c) => `<span class="badge">${c}</span>`).join('')}</div>
         <p class="field-help">Timezone: ${esc(s.timezone)} · Change it in Settings.</p>
+      </section>`);
+
+      parts.push(`<section class="card">
+        <h2>Diet tracker</h2>
+        <p class="lede">${dietStatusLine()}</p>
+        <button class="btn btn-primary btn-block" data-action="open-diet" data-focus-key="today-diet" style="margin-top:16px">Open diet toolkit</button>
       </section>`);
 
       parts.push(`<section class="card">
@@ -892,6 +951,7 @@
       </section>`);
       parts.push(`<p class="fineprint">Live products are not connected in this demo. No prices or retailer links are invented.</p>`);
       parts.push(hairToolkitHTML());
+      parts.push(dietToolkitHTML());
       host.innerHTML = parts.join('') + '</div>';
       return;
     }
@@ -937,6 +997,7 @@
     }
 
     parts.push(hairToolkitHTML());
+    parts.push(dietToolkitHTML());
     host.innerHTML = parts.join('') + '</div>';
   }
 
@@ -1244,6 +1305,237 @@
     save();
     renderCurrent();
     toast('Hair check-in saved in this browser.');
+  }
+
+  /* ---------- Diet toolkit ---------- */
+
+  function defaultDietBoard() {
+    const board = {};
+    DIET_DAYS.forEach((day) => {
+      board[day.key] = {};
+      DIET_MEALS.forEach((meal) => { board[day.key][meal.key] = ''; });
+    });
+    return board;
+  }
+
+  function normalizeDietBoard(raw) {
+    const base = defaultDietBoard();
+    if (!raw || typeof raw !== 'object') return base;
+    DIET_DAYS.forEach((day) => {
+      const saved = raw[day.key];
+      if (!saved || typeof saved !== 'object') return;
+      DIET_MEALS.forEach((meal) => {
+        const value = saved[meal.key];
+        base[day.key][meal.key] = typeof value === 'string' ? value.slice(0, 80) : '';
+      });
+    });
+    return base;
+  }
+
+  function clampGlasses(value) {
+    const n = Number(value);
+    if (!Number.isFinite(n)) return 0;
+    return Math.min(12, Math.max(0, Math.round(n)));
+  }
+
+  function clampEnergy(value) {
+    const n = Number(value);
+    if (!Number.isFinite(n)) return 3;
+    return Math.min(5, Math.max(1, Math.round(n)));
+  }
+
+  function normalizeDietHydration(raw) {
+    if (!Array.isArray(raw)) return [];
+    return raw.filter((entry) => entry && typeof entry === 'object')
+      .map((entry, index) => ({
+        id: String(entry.id || `diet-hydration-${index}`),
+        date: typeof entry.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(entry.date) ? entry.date : '',
+        glasses: clampGlasses(entry.glasses),
+        energy: clampEnergy(entry.energy),
+        note: String(entry.note == null ? '' : entry.note).slice(0, 200),
+      }))
+      .filter((entry) => entry.date);
+  }
+
+  function normalizeDietShopping(raw) {
+    if (!Array.isArray(raw)) return [];
+    return raw.filter((item) => item && typeof item === 'object')
+      .map((item, index) => ({
+        id: String(item.id || `diet-shopping-${index}`),
+        text: String(item.text == null ? '' : item.text).slice(0, 80).trim(),
+        done: item.done === true,
+      }))
+      .filter((item) => item.text);
+  }
+
+  function dietDayBoardCard(day) {
+    const entry = state.diet.board[day.key];
+    const filled = DIET_MEALS.filter((meal) => String(entry[meal.key]).trim()).length;
+    return `<form class="card-soft diet-day" data-form="diet-day" data-day="${esc(day.key)}" novalidate>
+      <div class="section-head"><h3>${esc(day.label)}</h3><span class="pill">${filled} of 4 planned</span></div>
+      <div class="diet-meal-fields">
+        ${DIET_MEALS.map((meal) => `<label class="field">
+          <span class="field-label">${esc(meal.label)}</span>
+          <input id="diet-${esc(day.key)}-${esc(meal.key)}" name="${esc(meal.key)}" type="text" maxlength="80" value="${esc(entry[meal.key])}" placeholder="${esc(meal.placeholder)}" autocomplete="off">
+        </label>`).join('')}
+      </div>
+      <button class="btn btn-secondary btn-sm" type="submit" data-focus-key="diet-save-${esc(day.key)}">Save ${esc(day.label)}</button>
+    </form>`;
+  }
+
+  function dietHydrationItem(entry) {
+    return `<div class="item">
+      <div class="item-body">
+        <p class="item-date">${esc(formatLong(entry.date))} · ${entry.glasses} glass${entry.glasses === 1 ? '' : 'es'} · energy ${entry.energy} of 5</p>
+        ${entry.note ? `<p class="item-text">${esc(entry.note)}</p>` : '<p class="item-text">No note added.</p>'}
+      </div>
+      <button class="btn btn-text" type="button" data-action="diet-hydration-remove" data-id="${esc(entry.id)}" data-focus-key="diet-hydration-${esc(entry.id)}" aria-label="Delete hydration entry from ${esc(formatLong(entry.date))}">Delete</button>
+    </div>`;
+  }
+
+  function dietShoppingItem(item) {
+    return `<div class="item">
+      <label class="check-row" style="margin-top:0">
+        <input type="checkbox" data-action="diet-shopping-toggle" data-id="${esc(item.id)}"${item.done ? ' checked' : ''}>
+        <span class="${item.done ? 'diet-done' : ''}">${esc(item.text)}</span>
+      </label>
+      <button class="btn btn-text" type="button" data-action="diet-shopping-remove" data-id="${esc(item.id)}" aria-label="Delete ${esc(item.text)} from the shopping list">Delete</button>
+    </div>`;
+  }
+
+  function dietToolkitHTML() {
+    const hydration = state.diet.hydration.slice().sort((a, b) => (a.date < b.date ? 1 : -1));
+    const shopping = state.diet.shopping;
+    const planned = dietPlannedMeals();
+    const left = dietShoppingLeft();
+    const total = shopping.length;
+    return `<section id="diet-toolkit" class="stack-lg">
+      <section class="card">
+        <p class="meta">Saved in this browser</p>
+        <h2 style="margin-top:8px">Diet toolkit</h2>
+        <p class="lede">A board, journal and list you fill in yourself. Nothing is assessed, scored or suggested; every entry is yours.</p>
+        <p class="field-help">Saved in this browser with the rest of the demo. No account, no network call and no external data.</p>
+      </section>
+
+      <section class="card">
+        <div class="section-head"><h2>Meal plan</h2><span class="pill">${planned} of 28 planned</span></div>
+        <p class="lede">Plan any day in any order. Each day saves on its own, so changing one day leaves the others alone.</p>
+        <div class="stack" style="margin-top:16px">${DIET_DAYS.map((day) => dietDayBoardCard(day)).join('')}</div>
+      </section>
+
+      <section class="card">
+        <div class="section-head"><h2>Hydration and energy</h2><span class="pill">${hydration.length} saved</span></div>
+        <p class="lede">A dated note of how much water you drank and how your energy felt. One is low and five is high; both are your own labels, not a score.</p>
+        <form data-form="diet-hydration" novalidate style="margin-top:16px">
+          <label class="field" style="margin-top:0">
+            <span class="field-label">Date</span>
+            <input id="diet-hydration-date" name="date" type="date" max="${esc(todayISO())}" value="${esc(todayISO())}">
+          </label>
+          <label class="field">
+            <span class="field-label">Glasses of water (0 to 12)</span>
+            <input id="diet-hydration-glasses" name="glasses" type="number" min="0" max="12" step="1" inputmode="numeric" placeholder="0 to 12">
+          </label>
+          <label class="field">
+            <span class="field-label">Energy (1 low to 5 high)</span>
+            <select id="diet-hydration-energy" name="energy">
+              <option value="1">1 — Low</option>
+              <option value="2">2</option>
+              <option value="3" selected>3 — Steady</option>
+              <option value="4">4</option>
+              <option value="5">5 — High</option>
+            </select>
+          </label>
+          <label class="field">
+            <span class="field-label">Note (optional)</span>
+            <textarea id="diet-hydration-note" name="note" maxlength="200" placeholder="e.g. Felt steady after a walk"></textarea>
+          </label>
+          <button class="btn btn-primary btn-block" type="submit" data-focus-key="diet-hydration-save" style="margin-top:16px">Save hydration entry</button>
+        </form>
+        ${hydration.length ? `<div class="item-list">${hydration.map((entry) => dietHydrationItem(entry)).join('')}</div>` : '<p class="lede">No entries yet. One appears here only after you save it.</p>'}
+      </section>
+
+      <section class="card">
+        <div class="section-head"><h2>Shopping list</h2><span class="pill">${left} of ${total} left</span></div>
+        <p class="lede">Add what you want to pick up. Tick items off as you go; the count shows how many are left.</p>
+        <form data-form="diet-shopping" novalidate style="margin-top:16px">
+          <label class="field" style="margin-top:0">
+            <span class="field-label">Item</span>
+            <input id="diet-shopping-text" name="text" type="text" maxlength="80" placeholder="e.g. Oats" autocomplete="off">
+          </label>
+          <button class="btn btn-primary btn-block" type="submit" data-focus-key="diet-shopping-add" style="margin-top:16px">Add to shopping list</button>
+        </form>
+        ${shopping.length ? `<div class="item-list">${shopping.map((item) => dietShoppingItem(item)).join('')}</div>` : '<p class="lede">Nothing on the list yet. Add an item above; nothing is invented for you.</p>'}
+      </section>
+    </section>`;
+  }
+
+  function saveDietDay(form) {
+    const key = form.dataset.day;
+    const entry = state.diet.board[key];
+    const day = DIET_DAYS.find((d) => d.key === key);
+    if (!entry) return;
+    DIET_MEALS.forEach((meal) => {
+      const input = form.querySelector(`[name="${meal.key}"]`);
+      entry[meal.key] = input ? input.value.trim().slice(0, 80) : '';
+    });
+    save();
+    renderCurrent();
+    toast(`${day ? day.label : 'Day'} meal plan saved in this browser.`);
+  }
+
+  function saveDietHydration() {
+    const dateEl = $('#diet-hydration-date');
+    const glassesEl = $('#diet-hydration-glasses');
+    const energyEl = $('#diet-hydration-energy');
+    const noteEl = $('#diet-hydration-note');
+    const iso = dateEl && /^\d{4}-\d{2}-\d{2}$/.test(dateEl.value) ? dateEl.value : todayISO();
+    state.diet.hydration.push({
+      id: uid('diet-hydration'),
+      date: iso,
+      glasses: clampGlasses(glassesEl ? glassesEl.value : 0),
+      energy: clampEnergy(energyEl ? energyEl.value : 3),
+      note: noteEl ? noteEl.value.trim().slice(0, 200) : '',
+    });
+    save();
+    renderCurrent();
+    toast('Hydration entry saved in this browser.');
+  }
+
+  function removeDietHydration(id) {
+    state.diet.hydration = state.diet.hydration.filter((entry) => entry.id !== id);
+    save();
+    renderCurrent();
+    toast('Hydration entry deleted.');
+  }
+
+  function addDietShopping() {
+    const input = $('#diet-shopping-text');
+    const text = input ? input.value.trim().slice(0, 80) : '';
+    if (!text) {
+      if (input) input.focus();
+      toast('Add an item name before saving.');
+      return;
+    }
+    state.diet.shopping.push({ id: uid('diet-shopping'), text, done: false });
+    save();
+    renderCurrent();
+    toast('Shopping item added.');
+  }
+
+  function toggleDietShopping(id) {
+    const item = state.diet.shopping.find((entry) => entry.id === id);
+    if (!item) return;
+    item.done = !item.done;
+    save();
+    renderCurrent();
+    toast(item.done ? 'Item ticked off.' : 'Item unticked.');
+  }
+
+  function removeDietShopping(id) {
+    state.diet.shopping = state.diet.shopping.filter((entry) => entry.id !== id);
+    save();
+    renderCurrent();
+    toast('Shopping item deleted.');
   }
 
   /* ---------- Products ---------- */
@@ -1737,6 +2029,20 @@
           }
         }
       }
+      else if (action === 'open-diet') {
+        showView('plan');
+        const section = document.getElementById('diet-toolkit');
+        if (section) {
+          const strip = document.getElementById('demo-strip');
+          const offset = (strip ? strip.offsetHeight : 0) + 8;
+          window.scrollTo(0, Math.max(0, section.getBoundingClientRect().top + window.scrollY - offset));
+          const heading = section.querySelector('h2');
+          if (heading) {
+            heading.setAttribute('tabindex', '-1');
+            heading.focus({ preventScroll: true });
+          }
+        }
+      }
       else if (action === 'toggle-done') toggleDone(id);
       else if (action === 'plan-confirm') confirmPlan();
       else if (action === 'plan-discard') discardPlan();
@@ -1814,6 +2120,9 @@
       else if (action === 'hair-step-remove') removeHairStep(trigger.dataset.day, Number(trigger.dataset.step));
       else if (action === 'hair-product-remove') removeHairProduct(id);
       else if (action === 'hair-checkin-remove') removeHairCheckin(id);
+      else if (action === 'diet-hydration-remove') removeDietHydration(id);
+      else if (action === 'diet-shopping-toggle') toggleDietShopping(id);
+      else if (action === 'diet-shopping-remove') removeDietShopping(id);
     });
 
     $('#setup-back').addEventListener('click', setupBack);
@@ -1861,6 +2170,15 @@
       } else if (event.target.matches('[data-form="hair-checkin"]')) {
         event.preventDefault();
         saveHairCheckin();
+      } else if (event.target.matches('[data-form="diet-day"]')) {
+        event.preventDefault();
+        saveDietDay(event.target);
+      } else if (event.target.matches('[data-form="diet-hydration"]')) {
+        event.preventDefault();
+        saveDietHydration();
+      } else if (event.target.matches('[data-form="diet-shopping"]')) {
+        event.preventDefault();
+        addDietShopping();
       }
     });
 
