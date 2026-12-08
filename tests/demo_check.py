@@ -718,6 +718,58 @@ def test_hair_toolkit(page, context, errors):
     print("      removals persisted; Tuesday routine is back to the seeded step only")
 
 
+@scenario("Today hair card opens the Plan hair toolkit")
+def test_today_hair_entry(page, context, errors):
+    goto(page)
+    setup(page)
+    visible(page, "#view-today")
+    assert_text(page, "Hair tracker")
+
+    data = stored(page)
+    days = sum(1 for d in data["hair"]["routine"] if any(str(s).strip() for s in d["steps"]))
+    products = len(data["hair"]["products"])
+    checkins = len(data["hair"]["checkins"])
+    expected = (
+        f"Routine {days} of 7 days · {products} product{'' if products == 1 else 's'} saved · "
+        f"{checkins} check-in{'' if checkins == 1 else 's'} saved."
+    )
+    assert_text(page, expected)
+    card = page.locator("#today-content section.card", has_text="Hair tracker").first
+    assert card.is_visible(), "Hair tracker card is not visible on Today"
+    shot(page, "18-today-hair-card-390.png")
+
+    page.click('[data-action="open-hair"]')
+    visible(page, "#view-plan")
+    visible(page, "#hair-toolkit")
+    page.wait_for_function(
+        """() => {
+            const r = document.getElementById('hair-toolkit').getBoundingClientRect();
+            return r.bottom > 0 && r.top < window.innerHeight;
+        }""",
+        timeout=4000,
+    )
+    placement = page.evaluate(
+        """() => {
+            const section = document.getElementById('hair-toolkit');
+            const r = section.getBoundingClientRect();
+            const heading = section.querySelector('h2').getBoundingClientRect();
+            return {
+                top: Math.round(r.top), height: window.innerHeight, scrollY: Math.round(window.scrollY),
+                headingTop: Math.round(heading.top), headingBottom: Math.round(heading.bottom),
+            };
+        }"""
+    )
+    assert -1 <= placement["top"] < placement["height"], placement
+    assert -1 <= placement["headingTop"] and placement["headingBottom"] <= placement["height"], placement
+    assert placement["scrollY"] > 0, f"hair toolkit did not scroll into view: {placement}"
+    assert page.locator("#hair-product-name").is_visible()
+    assert page.locator("#hair-checkin-note").is_visible()
+    assert page.locator('[data-hair-day="Mon"][data-hair-step="0"]').is_visible()
+    assert page.locator('.tab[data-view="plan"]').get_attribute("aria-current") == "page"
+    print("      today status:", expected)
+    print("      hair section placement:", placement)
+
+
 @scenario("Guide is honest, products are not fabricated, export/delete work")
 def test_guide_settings_products(page, context, errors):
     goto(page)
@@ -808,6 +860,7 @@ def main():
                 test_progress,
                 test_sample_profile,
                 test_hair_toolkit,
+                test_today_hair_entry,
                 test_guide_settings_products,
                 test_static,
             ):

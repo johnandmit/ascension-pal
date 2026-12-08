@@ -525,6 +525,13 @@
 
   /* ---------- Today ---------- */
 
+  function hairStatusLine() {
+    const days = state.hair.routine.filter((entry) => entry.steps.some((step) => String(step).trim())).length;
+    const products = state.hair.products.length;
+    const checkins = state.hair.checkins.length;
+    return `Routine ${days} of 7 days · ${products} product${products === 1 ? '' : 's'} saved · ${checkins} check-in${checkins === 1 ? '' : 's'} saved.`;
+  }
+
   function renderToday() {
     const host = $('#today-content');
     if (!host) return;
@@ -559,6 +566,12 @@
         <div class="section-head"><h2>Your demo setup</h2><span class="pill${state.sampleProfile ? ' pill-warn' : ''}">${state.sampleProfile ? 'Sample profile' : 'Saved'}</span></div>
         <div class="badge-list badge-grid">${chips.map((c) => `<span class="badge">${c}</span>`).join('')}</div>
         <p class="field-help">Timezone: ${esc(s.timezone)} · Change it in Settings.</p>
+      </section>`);
+
+      parts.push(`<section class="card">
+        <h2>Hair tracker</h2>
+        <p class="lede">${hairStatusLine()}</p>
+        <button class="btn btn-primary btn-block" data-action="open-hair" data-focus-key="today-hair" style="margin-top:16px">Open hair toolkit</button>
       </section>`);
 
       if (isUnder18()) {
@@ -1710,6 +1723,20 @@
       }
       else if (action === 'go-plan') showView('plan');
       else if (action === 'go-face') showView('face');
+      else if (action === 'open-hair') {
+        showView('plan');
+        const section = document.getElementById('hair-toolkit');
+        if (section) {
+          const strip = document.getElementById('demo-strip');
+          const offset = (strip ? strip.offsetHeight : 0) + 8;
+          window.scrollTo(0, Math.max(0, section.getBoundingClientRect().top + window.scrollY - offset));
+          const heading = section.querySelector('h2');
+          if (heading) {
+            heading.setAttribute('tabindex', '-1');
+            heading.focus({ preventScroll: true });
+          }
+        }
+      }
       else if (action === 'toggle-done') toggleDone(id);
       else if (action === 'plan-confirm') confirmPlan();
       else if (action === 'plan-discard') discardPlan();
