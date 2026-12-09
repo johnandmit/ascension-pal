@@ -17,6 +17,7 @@ import re
 import sys
 import threading
 import traceback
+from datetime import date as date_cls
 from pathlib import Path
 
 from playwright.sync_api import sync_playwright
@@ -1088,6 +1089,162 @@ def test_diet_hydration_shopping(page, context, errors):
     print("      hydration and shopping entries persisted, ticked and deleted cleanly")
 
 
+@scenario("Training schedule, rest days and session log persist and delete")
+def test_training_toolkit(page, context, errors):
+    goto(page)
+    setup(page)
+    page.click('.tab[data-view="plan"]')
+    visible(page, "#view-plan")
+    page.click('[data-action="plan-build"]')
+    visible(page, "#view-plan")
+    page.click('[data-action="plan-confirm"]')
+    wait_text(page, "Plan confirmed")
+    visible(page, "#training-toolkit")
+    assert_text(page, "Your week, notes and session log")
+    assert page.locator('[data-form="training-day"]').count() == 7, "training week must list seven editable days"
+    assert page.locator('[data-form="training-day"] textarea').count() == 14, "two note fields per day"
+    assert page.locator('[data-action="training-session-remove"]').count() == 0
+
+    # Monday: split, exercises and exercise note save through the day form.
+    page.fill("#training-mon-focus", "Push — chest, shoulders, triceps")
+    page.fill("#training-mon-exercises", "Bench press 3×8, overhead press 3×10")
+    page.fill("#training-mon-note", "Keep rest to 90 seconds")
+    page.click('[data-form="training-day"][data-day="mon"] button[type="submit"]')
+    wait_text(page, "Mon training day saved in this browser")
+    data = stored(page)
+    mon = next(d for d in data["training"]["schedule"] if d["day"] == "Mon")
+    assert mon["focus"] == "Push — chest, shoulders, triceps", mon
+    assert mon["exercises"] == "Bench press 3×8, overhead press 3×10", mon
+    assert mon["note"] == "Keep rest to 90 seconds", mon
+    assert mon["rest"] is False, mon
+    assert page.locator('[data-form="training-day"][data-day="mon"] .pill', has_text="Planned").count() == 1
+
+    # Sunday: the rest-day toggle saves immediately.
+    page.check("#training-sun-rest")
+    page.wait_for_timeout(120)
+    data = stored(page)
+    sun = next(d for d in data["training"]["schedule"] if d["day"] == "Sun")
+    assert sun["rest"] is True, sun
+    assert page.locator('[data-form="training-day"][data-day="sun"] .pill', has_text="Rest day").count() == 1
+    assert page.locator("#training-sun-rest").is_checked()
+
+    # Session log: date/day, exercises and notes save, then survive reload.
+    session_date = page.input_value("#training-session-date")
+    expected_day = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"][date_cls.fromisoformat(session_date).weekday()]
+    page.fill("#training-session-exercises", "Squat 3×5, row 3×8")
+    page.fill("#training-session-note", "Felt strong; add 2.5 kg next time")
+    page.click('[data-form="training-session"] button[type="submit"]')
+    wait_text(page, "Squat 3×5, row 3×8")
+    data = stored(page)
+    assert len(data["training"]["sessions"]) == 1, data["training"]["sessions"]
+    session = data["training"]["sessions"][0]
+    session_id = session["id"]
+    assert session["date"] == session_date and session["day"] == expected_day, session
+    assert session["note"] == "Felt strong; add 2.5 kg next time", session
+    assert page.locator('[data-action="training-session-remove"]').count() == 1
+    shot(page, "21-training-toolkit-390.png")
+
+    page.reload(wait_until="domcontentloaded")
+    visible(page, "#view-today")
+    assert_text(page, "1 training day planned · 1 session logged")
+    page.click('[data-action="open-training"]')
+    visible(page, "#view-plan")
+    visible(page, "#training-toolkit")
+    assert page.input_value("#training-mon-focus") == "Push — chest, shoulders, triceps"
+    assert page.input_value("#training-mon-exercises") == "Bench press 3×8, overhead press 3×10"
+    assert page.input_value("#training-mon-note") == "Keep rest to 90 seconds"
+    assert page.locator("#training-sun-rest").is_checked()
+    assert_text(page, "Squat 3×5, row 3×8")
+    assert_text(page, "Felt strong; add 2.5 kg next time")
+    print("      Monday plan, Sunday rest day and one session survived reload")
+
+    # Escaping: a session payload must render as text, not markup.
+    payload = '<img src=x onerror="window.__pwned=1">'
+    page.fill("#training-session-exercises", payload)
+    page.click('[data-form="training-session"] button[type="submit"]')
+    wait_text(page, "<img src=x")
+    assert page.locator("#training-toolkit img").count() == 0, "training payload created an image element"
+    assert page.evaluate("window.__pwned") is None, "training payload executed"
+
+    # Delete the original session and the payload session, then prove both persist.
+    page.click(f'[data-action="training-session-remove"][data-id="{session_id}"]')
+    page.wait_for_timeout(120)
+    data = stored(page)
+    assert all(s["id"] != session_id for s in data["training"]["sessions"]), data["training"]["sessions"]
+    payload_session = next((s for s in data["training"]["sessions"] if s["exercises"] == payload), None)
+    assert payload_session, data["training"]["sessions"]
+    page.click(f'[data-action="training-session-remove"][data-id="{payload_session["id"]}"]')
+    page.wait_for_timeout(120)
+    assert stored(page)["training"]["sessions"] == [], stored(page)["training"]["sessions"]
+
+    page.uncheck("#training-sun-rest")
+    page.wait_for_timeout(120)
+    sun = next(d for d in stored(page)["training"]["schedule"] if d["day"] == "Sun")
+    assert sun["rest"] is False, sun
+
+    page.reload(wait_until="domcontentloaded")
+    visible(page, "#view-today")
+    assert_text(page, "0 sessions logged")
+    page.click('.tab[data-view="plan"]')
+    visible(page, "#training-toolkit")
+    data = stored(page)
+    assert data["training"]["sessions"] == [], data["training"]["sessions"]
+    assert not page.locator("#training-sun-rest").is_checked()
+    assert page.input_value("#training-mon-focus") == "Push — chest, shoulders, triceps"
+    shot(page, "21b-training-toolkit-after-remove-390.png")
+    print("      rest toggle cleared; session delete persisted")
+
+
+@scenario("Today training card opens the Plan training toolkit")
+def test_today_training_entry(page, context, errors):
+    goto(page)
+    setup(page)
+    visible(page, "#view-today")
+    assert_text(page, "Training tracker")
+    assert_text(page, "0 training days planned · 0 sessions logged")
+    order = page.evaluate(
+        """() => {
+            const cards = [...document.querySelectorAll('#today-content section.card')];
+            return {
+                diet: cards.findIndex(c => c.innerText.includes('Diet tracker')),
+                hair: cards.findIndex(c => c.innerText.includes('Hair tracker')),
+                training: cards.findIndex(c => c.innerText.includes('Training tracker')),
+            };
+        }"""
+    )
+    assert 0 <= order["diet"] < order["hair"] < order["training"], f"tracker card order wrong: {order}"
+    shot(page, "22-today-training-card-390.png")
+
+    page.click('[data-action="open-training"]')
+    visible(page, "#view-plan")
+    visible(page, "#training-toolkit")
+    page.wait_for_function(
+        """() => {
+            const r = document.getElementById('training-toolkit').getBoundingClientRect();
+            return r.bottom > 0 && r.top < window.innerHeight;
+        }""",
+        timeout=4000,
+    )
+    placement = page.evaluate(
+        """() => {
+            const section = document.getElementById('training-toolkit');
+            const r = section.getBoundingClientRect();
+            const heading = section.querySelector('h2').getBoundingClientRect();
+            return {
+                top: Math.round(r.top), height: window.innerHeight, scrollY: Math.round(window.scrollY),
+                headingTop: Math.round(heading.top), headingBottom: Math.round(heading.bottom),
+            };
+        }"""
+    )
+    assert -1 <= placement["top"] < placement["height"], placement
+    assert -1 <= placement["headingTop"] and placement["headingBottom"] <= placement["height"], placement
+    assert placement["scrollY"] > 0, f"training toolkit did not scroll into view: {placement}"
+    assert page.locator("#training-mon-focus").is_visible()
+    assert page.locator("#training-session-exercises").is_visible()
+    assert page.locator('.tab[data-view="plan"]').get_attribute("aria-current") == "page"
+    print("      training section placement:", placement)
+
+
 @scenario("Guide is honest, products are not fabricated, export/delete work")
 def test_guide_settings_products(page, context, errors):
     goto(page)
@@ -1450,6 +1607,8 @@ def main():
                 test_today_hair_entry,
                 test_diet_board,
                 test_diet_hydration_shopping,
+                test_training_toolkit,
+                test_today_training_entry,
                 test_guide_settings_products,
                 test_cloud_mock,
                 test_cloud_restore_stale_local,

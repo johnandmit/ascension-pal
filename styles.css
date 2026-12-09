@@ -777,6 +777,17 @@ details[open] > summary { margin-bottom: var(--s1); }
 .diet-meal-fields .field input { min-height: 44px; }
 .diet-done { color: var(--muted); text-decoration: line-through; }
 
+/* Training toolkit */
+.training-day { display: flex; flex-direction: column; gap: var(--s3); }
+.training-day .section-head { margin-bottom: 0; }
+.training-day .field { margin-top: 0; }
+.training-day .field-label { margin-bottom: var(--s1); }
+.training-day textarea { min-height: 64px; }
+.training-day .check-row { margin-top: 0; }
+.training-day .btn { align-self: flex-start; }
+.training-day-rest { border-style: dashed; }
+.training-day-rest .field-label { color: var(--muted); }
+
 /* Tabs */
 .tabbar {
   position: fixed;

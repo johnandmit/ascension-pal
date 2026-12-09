@@ -74,6 +74,12 @@
     { key: 'snack', label: 'Snack', placeholder: 'e.g. Yoghurt' },
   ];
 
+  // Training toolkit. The week starts blank; every focus, exercise and note is yours.
+  const TRAINING_FOCUS_MAX = 60;
+  const TRAINING_EXERCISES_MAX = 300;
+  const TRAINING_NOTE_MAX = 200;
+  const TRAINING_SESSION_EXERCISES_MAX = 400;
+
   const PRIORITY_ACTIONS = {
     skin: { title: 'Gentle evening cleanse', why: 'A small skin routine is easier to repeat than a long one.' },
     hair: { title: 'Wash and condition twice a week', why: 'A simple wash routine keeps hair looking deliberate.' },
@@ -192,6 +198,10 @@
         hydration: [],
         shopping: [],
       },
+      training: {
+        schedule: defaultTrainingSchedule(),
+        sessions: [],
+      },
       sampleProfile: false,
     };
   }
@@ -243,6 +253,10 @@
           board: normalizeDietBoard(parsed.diet && parsed.diet.board),
           hydration: normalizeDietHydration(parsed.diet && parsed.diet.hydration),
           shopping: normalizeDietShopping(parsed.diet && parsed.diet.shopping),
+        },
+        training: {
+          schedule: normalizeTrainingSchedule(parsed.training && parsed.training.schedule),
+          sessions: normalizeTrainingSessions(parsed.training && parsed.training.sessions),
         },
       };
     } catch (e) { return base; }
@@ -589,6 +603,21 @@
     return `Meals planned ${planned} of 28 · ${glasses} ${glassWord} of water today · Energy ${energy} · ${left} shopping ${itemWord} left.`;
   }
 
+  function trainingStatusLine() {
+    const dayName = weekdayShort(todayISO());
+    const today = state.training.schedule.find((entry) => entry.day === dayName);
+    const planned = state.training.schedule
+      .filter((entry) => !entry.rest && (String(entry.focus).trim() || String(entry.exercises).trim())).length;
+    const sessions = state.training.sessions.length;
+    let todayText = 'Today is not in the schedule';
+    if (today) {
+      if (today.rest) todayText = 'Rest day today';
+      else if (String(today.focus).trim()) todayText = `Today: ${esc(today.focus.trim())}`;
+      else todayText = 'Today: no focus set yet';
+    }
+    return `${todayText} · ${planned} training day${planned === 1 ? '' : 's'} planned · ${sessions} session${sessions === 1 ? '' : 's'} logged.`;
+  }
+
   function renderToday() {
     const host = $('#today-content');
     if (!host) return;
@@ -635,6 +664,12 @@
         <h2>Hair tracker</h2>
         <p class="lede">${hairStatusLine()}</p>
         <button class="btn btn-primary btn-block" data-action="open-hair" data-focus-key="today-hair" style="margin-top:16px">Open hair toolkit</button>
+      </section>`);
+
+      parts.push(`<section class="card">
+        <h2>Training tracker</h2>
+        <p class="lede">${trainingStatusLine()}</p>
+        <button class="btn btn-primary btn-block" data-action="open-training" data-focus-key="today-training" style="margin-top:16px">Open training toolkit</button>
       </section>`);
 
       if (isUnder18()) {
@@ -956,6 +991,7 @@
       parts.push(`<p class="fineprint">Live products are not connected in this demo. No prices or retailer links are invented.</p>`);
       parts.push(hairToolkitHTML());
       parts.push(dietToolkitHTML());
+      parts.push(trainingToolkitHTML());
       host.innerHTML = parts.join('') + '</div>';
       return;
     }
@@ -1002,6 +1038,7 @@
 
     parts.push(hairToolkitHTML());
     parts.push(dietToolkitHTML());
+    parts.push(trainingToolkitHTML());
     host.innerHTML = parts.join('') + '</div>';
   }
 
@@ -1542,6 +1579,183 @@
     toast('Shopping item deleted.');
   }
 
+  /* ---------- Training toolkit ---------- */
+
+  function clampTrainingText(value, max) {
+    return String(value == null ? '' : value).slice(0, max);
+  }
+
+  function defaultTrainingSchedule() {
+    return DAYS.map((day) => ({ day, focus: '', exercises: '', note: '', rest: false }));
+  }
+
+  function normalizeTrainingSchedule(raw) {
+    const base = defaultTrainingSchedule();
+    if (!Array.isArray(raw)) return base;
+    return base.map((entry) => {
+      const saved = raw.find((item) => item && item.day === entry.day);
+      if (!saved) return entry;
+      return {
+        day: entry.day,
+        focus: clampTrainingText(saved.focus, TRAINING_FOCUS_MAX),
+        exercises: clampTrainingText(saved.exercises, TRAINING_EXERCISES_MAX),
+        note: clampTrainingText(saved.note, TRAINING_NOTE_MAX),
+        rest: saved.rest === true,
+      };
+    });
+  }
+
+  function normalizeTrainingSessions(raw) {
+    if (!Array.isArray(raw)) return [];
+    return raw.filter((entry) => entry && typeof entry === 'object')
+      .map((entry, index) => ({
+        id: String(entry.id || `training-session-${index}`),
+        date: typeof entry.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(entry.date) ? entry.date : '',
+        day: clampTrainingText(entry.day, 3),
+        exercises: clampTrainingText(entry.exercises, TRAINING_SESSION_EXERCISES_MAX),
+        note: clampTrainingText(entry.note, TRAINING_NOTE_MAX),
+        loggedAt: typeof entry.loggedAt === 'string' ? entry.loggedAt : '',
+      }))
+      .filter((entry) => entry.date && entry.exercises);
+  }
+
+  function trainingDayCard(entry) {
+    const key = entry.day.toLowerCase();
+    const focus = String(entry.focus || '');
+    const exercises = String(entry.exercises || '');
+    const note = String(entry.note || '');
+    const filled = !entry.rest && (focus.trim() || exercises.trim());
+    const pill = entry.rest
+      ? '<span class="pill pill-warn">Rest day</span>'
+      : `<span class="pill${filled ? ' pill-ok' : ''}">${filled ? 'Planned' : 'Not set'}</span>`;
+    return `<form id="training-day-${esc(key)}" class="card-soft training-day${entry.rest ? ' training-day-rest' : ''}" data-form="training-day" data-day="${esc(key)}" novalidate>
+      <div class="section-head"><h3>${esc(entry.day)}</h3>${pill}</div>
+      <label class="field">
+        <span class="field-label">Split or focus</span>
+        <input id="training-${esc(key)}-focus" name="focus" type="text" maxlength="${TRAINING_FOCUS_MAX}" value="${esc(focus)}" placeholder="e.g. Push — chest, shoulders, triceps" autocomplete="off">
+      </label>
+      <label class="field">
+        <span class="field-label">Exercises</span>
+        <textarea id="training-${esc(key)}-exercises" name="exercises" maxlength="${TRAINING_EXERCISES_MAX}" placeholder="e.g. Bench press 3×8, overhead press 3×10">${esc(exercises)}</textarea>
+      </label>
+      <label class="field">
+        <span class="field-label">Exercise notes</span>
+        <textarea id="training-${esc(key)}-note" name="note" maxlength="${TRAINING_NOTE_MAX}" placeholder="e.g. Keep rest to 90 seconds">${esc(note)}</textarea>
+      </label>
+      <label class="check-row">
+        <input type="checkbox" id="training-${esc(key)}-rest" name="rest" data-training-rest data-day="${esc(key)}"${entry.rest ? ' checked' : ''}>
+        <span>Rest day</span>
+      </label>
+      <button class="btn btn-secondary btn-sm" type="submit" data-focus-key="training-save-${esc(key)}">Save ${esc(entry.day)}</button>
+    </form>`;
+  }
+
+  function trainingSessionItem(session) {
+    return `<div class="item">
+      <div class="item-body">
+        <p class="item-date">${esc(formatLong(session.date))}</p>
+        <p class="item-text">${esc(session.exercises)}</p>
+        ${session.note ? `<p class="item-text">${esc(session.note)}</p>` : ''}
+      </div>
+      <button class="btn btn-text" type="button" data-action="training-session-remove" data-id="${esc(session.id)}" data-focus-key="training-session-${esc(session.id)}" aria-label="Delete training session from ${esc(formatLong(session.date))}">Delete</button>
+    </div>`;
+  }
+
+  function trainingToolkitHTML() {
+    const schedule = state.training.schedule;
+    const sessions = state.training.sessions.slice()
+      .sort((a, b) => (a.date === b.date ? String(b.loggedAt).localeCompare(String(a.loggedAt)) : (a.date < b.date ? 1 : -1)));
+    const planned = schedule.filter((entry) => !entry.rest && (String(entry.focus).trim() || String(entry.exercises).trim())).length;
+    const restDays = schedule.filter((entry) => entry.rest).length;
+    return `<section id="training-toolkit" class="stack-lg">
+      <section class="card">
+        <p class="meta">Training toolkit</p>
+        <h2 style="margin-top:8px">Your week, notes and session log</h2>
+        <p class="lede">Edit the split and exercises for each day, mark rest days, and log sessions after you train. Nothing is assessed or scored; every entry is yours.</p>
+        <p class="field-help">Saved in this browser with the rest of the demo. No account, no network call and no coaching advice.</p>
+      </section>
+
+      <section class="card">
+        <div class="section-head"><h2>Weekly training schedule</h2><span class="pill">${planned} planned · ${restDays} rest</span></div>
+        <p class="lede">Set a split or focus and the exercises for each day. Tick rest day when you plan to recover; notes stay editable either way.</p>
+        <div class="stack" style="margin-top:16px">${schedule.map((entry) => trainingDayCard(entry)).join('')}</div>
+      </section>
+
+      <section class="card">
+        <div class="section-head"><h2>Session log</h2><span class="pill">${sessions.length} saved</span></div>
+        <p class="lede">Log a session after you train. The day is taken from the date you pick, and saved entries stay until you delete them.</p>
+        <form data-form="training-session" novalidate style="margin-top:16px">
+          <label class="field" style="margin-top:0">
+            <span class="field-label">Date</span>
+            <input id="training-session-date" name="date" type="date" max="${esc(todayISO())}" value="${esc(todayISO())}">
+          </label>
+          <label class="field">
+            <span class="field-label">Exercises</span>
+            <textarea id="training-session-exercises" name="exercises" maxlength="${TRAINING_SESSION_EXERCISES_MAX}" placeholder="e.g. Squat 3×5, row 3×8, 20-minute walk"></textarea>
+          </label>
+          <label class="field">
+            <span class="field-label">Notes (optional)</span>
+            <textarea id="training-session-note" name="note" maxlength="${TRAINING_NOTE_MAX}" placeholder="e.g. Felt strong; add 2.5 kg next time"></textarea>
+          </label>
+          <p class="field-error" id="training-session-error" hidden>Add at least one exercise before saving.</p>
+          <button class="btn btn-primary btn-block" type="submit" data-focus-key="training-session-add" style="margin-top:16px">Save session</button>
+        </form>
+        ${sessions.length ? `<div class="item-list">${sessions.map((session) => trainingSessionItem(session)).join('')}</div>` : '<p class="lede">No sessions logged yet. One appears here only after you save it.</p>'}
+      </section>
+    </section>`;
+  }
+
+  function saveTrainingDay(form, options = {}) {
+    const key = form.dataset.day;
+    const entry = state.training.schedule.find((day) => day.day.toLowerCase() === key);
+    if (!entry) return;
+    const focusEl = form.querySelector('[name="focus"]');
+    const exercisesEl = form.querySelector('[name="exercises"]');
+    const noteEl = form.querySelector('[name="note"]');
+    const restEl = form.querySelector('[name="rest"]');
+    entry.focus = clampTrainingText(focusEl ? focusEl.value.trim() : '', TRAINING_FOCUS_MAX);
+    entry.exercises = clampTrainingText(exercisesEl ? exercisesEl.value.trim() : '', TRAINING_EXERCISES_MAX);
+    entry.note = clampTrainingText(noteEl ? noteEl.value.trim() : '', TRAINING_NOTE_MAX);
+    entry.rest = !!(restEl && restEl.checked);
+    save();
+    renderCurrent();
+    toast(options.rest
+      ? `${entry.day} marked as ${entry.rest ? 'a rest day' : 'a training day'}.`
+      : `${entry.day} training day saved in this browser.`);
+  }
+
+  function saveTrainingSession() {
+    const dateEl = $('#training-session-date');
+    const exercisesEl = $('#training-session-exercises');
+    const noteEl = $('#training-session-note');
+    const error = $('#training-session-error');
+    const iso = dateEl && /^\d{4}-\d{2}-\d{2}$/.test(dateEl.value) ? dateEl.value : todayISO();
+    const exercises = exercisesEl ? exercisesEl.value.trim().slice(0, TRAINING_SESSION_EXERCISES_MAX) : '';
+    if (!exercises) {
+      if (error) error.hidden = false;
+      if (exercisesEl) exercisesEl.focus();
+      return;
+    }
+    state.training.sessions.push({
+      id: uid('training-session'),
+      date: iso,
+      day: weekdayShort(iso),
+      exercises,
+      note: noteEl ? noteEl.value.trim().slice(0, TRAINING_NOTE_MAX) : '',
+      loggedAt: new Date().toISOString(),
+    });
+    save();
+    renderCurrent();
+    toast('Training session saved in this browser.');
+  }
+
+  function removeTrainingSession(id) {
+    state.training.sessions = state.training.sessions.filter((entry) => entry.id !== id);
+    save();
+    renderCurrent();
+    toast('Training session deleted.');
+  }
+
   /* ---------- Products ---------- */
 
   function renderProducts() {
@@ -2060,6 +2274,20 @@
           }
         }
       }
+      else if (action === 'open-training') {
+        showView('plan');
+        const section = document.getElementById('training-toolkit');
+        if (section) {
+          const strip = document.getElementById('demo-strip');
+          const offset = (strip ? strip.offsetHeight : 0) + 8;
+          window.scrollTo(0, Math.max(0, section.getBoundingClientRect().top + window.scrollY - offset));
+          const heading = section.querySelector('h2');
+          if (heading) {
+            heading.setAttribute('tabindex', '-1');
+            heading.focus({ preventScroll: true });
+          }
+        }
+      }
       else if (action === 'toggle-done') toggleDone(id);
       else if (action === 'plan-confirm') confirmPlan();
       else if (action === 'plan-discard') discardPlan();
@@ -2140,6 +2368,7 @@
       else if (action === 'diet-hydration-remove') removeDietHydration(id);
       else if (action === 'diet-shopping-toggle') toggleDietShopping(id);
       else if (action === 'diet-shopping-remove') removeDietShopping(id);
+      else if (action === 'training-session-remove') removeTrainingSession(id);
     });
 
     $('#setup-back').addEventListener('click', setupBack);
@@ -2196,6 +2425,12 @@
       } else if (event.target.matches('[data-form="diet-shopping"]')) {
         event.preventDefault();
         addDietShopping();
+      } else if (event.target.matches('[data-form="training-day"]')) {
+        event.preventDefault();
+        saveTrainingDay(event.target);
+      } else if (event.target.matches('[data-form="training-session"]')) {
+        event.preventDefault();
+        saveTrainingSession();
       }
     });
 
@@ -2208,6 +2443,13 @@
       if (!Number.isInteger(index) || index < 0 || index >= entry.steps.length) return;
       entry.steps[index] = input.value.slice(0, 90);
       save();
+    });
+
+    document.addEventListener('change', (event) => {
+      const rest = event.target.closest('[data-training-rest]');
+      if (!rest) return;
+      const form = rest.closest('form[data-form="training-day"]');
+      if (form) saveTrainingDay(form, { rest: true });
     });
 
     document.addEventListener('change', (event) => {
