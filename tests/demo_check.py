@@ -50,6 +50,14 @@ def scenario(name):
         def run(browser):
             context = browser.new_context(viewport={"width": 390, "height": 844}, accept_downloads=True)
             page = context.new_page()
+            page.route(
+                "**/supabase-config.js",
+                lambda route: route.fulfill(
+                    status=200,
+                    content_type="application/javascript",
+                    body="window.ASCENSION_SUPABASE = { url: '', anonKey: '' };",
+                ),
+            )
             errors = []
             page.on("pageerror", lambda exc: errors.append(f"pageerror: {exc}"))
             page.on("console", lambda msg: errors.append(f"console: {msg.text}") if msg.type == "error" else None)
@@ -1406,11 +1414,19 @@ def test_static(page, context, errors):
     assert "src=\"app.js\"" in html_text
     assert css_text.count("@import") == 0
     assert "url(http" not in css_text
-    # Shipped config is empty and cloud.js returns before loading anything.
-    assert re.search(r'url:\s*["\']\s*["\']', config_text), "shipped Supabase URL must be empty"
-    assert re.search(r'anonKey:\s*["\']\s*["\']', config_text), "shipped anon key must be empty"
     assert "if (!PROJECT_URL || !ANON_KEY) return;" in files["cloud.js"]
-    print("      static scan clean: local assets only; sole remote reference is the supabase-js CDN")
+    # Config may be empty (offline demo) or a real Supabase project (cloud mode).
+    if configured_url:
+        assert re.fullmatch(r"https://[a-z0-9]+\.supabase\.co", configured_url), f"unexpected Supabase URL: {configured_url}"
+        key_match = re.search(r'anonKey:\s*["\']([^"\']+)["\']', config_text)
+        assert key_match, "configured anon key is missing"
+        assert re.match(r"(sb_publishable_|eyJ)[A-Za-z0-9._-]+$", key_match.group(1)), "anon key must be a publishable or JWT key"
+        assert "sb_secret_" not in config_text, "secret key must never ship"
+        print("      static scan clean: Supabase origin plus CDN only; publishable key, no secret")
+    else:
+        assert re.search(r'url:\s*["\']\s*["\']', config_text), "shipped Supabase URL must be empty"
+        assert re.search(r'anonKey:\s*["\']\s*["\']', config_text), "shipped anon key must be empty"
+        print("      static scan clean: local assets only; sole remote reference is the supabase-js CDN")
 
 
 def main():
