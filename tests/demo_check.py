@@ -234,9 +234,152 @@ def bottom_clearance(page, view):
 # --------------------------------------------------------------------------- scenarios
 
 
+FAKE_SUPABASE_CONFIG = (
+    "window.ASCENSION_SUPABASE = { url: 'https://mock-project.supabase.co', "
+    "anonKey: 'mock-anon-key' };"
+)
+
+FAKE_SUPABASE_JS = r"""
+(() => {
+  const SESSION = '__mockSupabaseSession';
+  const ROW = '__mockSupabaseRow';
+  const LOG = '__mockSupabaseLog';
+  const FAIL = '__mockSupabaseFailUpsert';
+  const read = (k, fallback) => {
+    try { const raw = localStorage.getItem(k); return raw ? JSON.parse(raw) : fallback; }
+    catch (e) { return fallback; }
+  };
+  const write = (k, v) => localStorage.setItem(k, JSON.stringify(v));
+  const log = (entry) => {
+    const entries = read(LOG, []);
+    entries.push(entry);
+    write(LOG, entries);
+  };
+  window.supabase = {
+    createClient(url, key) {
+      log({ op: 'createClient', url: url, key: key });
+      return {
+        auth: {
+          async getSession() {
+            return { data: { session: read(SESSION, null) }, error: null };
+          },
+          async signInWithPassword(credentials) {
+            log({ op: 'signIn', email: credentials.email });
+            if (!credentials.password) {
+              return { data: { user: null, session: null }, error: { message: 'Invalid login credentials' } };
+            }
+            const session = { user: { id: 'user-123', email: credentials.email } };
+            write(SESSION, session);
+            return { data: { user: session.user, session: session }, error: null };
+          },
+          async signUp(credentials) {
+            log({ op: 'signUp', email: credentials.email });
+            const session = { user: { id: 'user-123', email: credentials.email } };
+            write(SESSION, session);
+            return { data: { user: session.user, session: session }, error: null };
+          },
+          async signOut() {
+            localStorage.removeItem(SESSION);
+            log({ op: 'signOut' });
+            return { error: null };
+          }
+        },
+        from(table) {
+          const query = {
+            _filter: null,
+            select() { return query; },
+            eq(column, value) { query._filter = [column, value]; return query; },
+            async maybeSingle() {
+              log({ op: 'select', table: table, filter: query._filter });
+              const row = read(ROW, null);
+              if (!row) return { data: null, error: null };
+              const data = row.data !== undefined ? row.data : row;
+              return { data: { data: data, updated_at: row.updated_at || null }, error: null };
+            },
+            async upsert(payload, options) {
+              log({ op: 'upsert', table: table, payload: payload, options: options });
+              const failures = Number(read(FAIL, 0)) || 0;
+              if (failures > 0) {
+                write(FAIL, failures - 1);
+                return { data: null, error: { message: 'mock upsert failure' } };
+              }
+              write(ROW, { data: payload.data, updated_at: payload.updated_at });
+              return { data: null, error: null };
+            }
+          };
+          return query;
+        }
+      };
+    }
+  };
+})();
+"""
+
+CLOUD_STATE = {
+    "version": 1,
+    "setup": {
+        "completed": True,
+        "step": 4,
+        "ageBand": "18+",
+        "priorities": ["skin"],
+        "budget": "45",
+        "noCost": False,
+        "city": "Cloud City",
+        "minutes": 10,
+        "bestTime": "evening",
+        "timezone": "Pacific/Auckland",
+    },
+    "settings": {"units": "metric", "aiConsent": False},
+    "face": {"results": None, "samplePhoto": False, "analysedAt": None, "skippedAt": None},
+    "plan": {"status": "none", "actions": [], "createdAt": None, "confirmedAt": None},
+    "completions": {},
+    "checkins": [],
+    "sampleProfile": False,
+}
+
+
+def route_cloud(page):
+    page.route(
+        "**/supabase-config.js",
+        lambda route: route.fulfill(
+            status=200,
+            content_type="application/javascript",
+            body=FAKE_SUPABASE_CONFIG,
+        ),
+    )
+    page.route(
+        re.compile(r"https://cdn\.jsdelivr\.net/npm/@supabase/supabase-js@2.*"),
+        lambda route: route.fulfill(
+            status=200,
+            content_type="application/javascript",
+            body=FAKE_SUPABASE_JS,
+        ),
+    )
+
+
+def seed_cloud(page, state, row, stamp, email="cloud@example.com"):
+    """Seed localStorage and a signed-in mock session, then let the caller reload."""
+    page.evaluate(
+        """([key, state, row, stamp, email]) => {
+            localStorage.setItem(key, JSON.stringify(state));
+            localStorage.setItem('ascensionPal.cloudSavedAt', stamp);
+            localStorage.setItem('__mockSupabaseSession', JSON.stringify({ user: { id: 'user-123', email: email } }));
+            localStorage.setItem('__mockSupabaseRow', JSON.stringify(row));
+        }""",
+        [KEY, state, row, stamp, email],
+    )
+
+
 @scenario("Setup saves and resumes at the saved step")
 def test_setup_resume(page, context, errors):
+    external_requests = []
+    page.on(
+        "request",
+        lambda request: external_requests.append(request.url)
+        if request.url.startswith("http") and not request.url.startswith(BASE) else None,
+    )
     goto(page)
+    assert page.locator("#auth-gate").count() == 0, "auth gate must not exist with empty config"
     assert_text(page, "How old are you?")
     assert page.locator("#demo-strip").is_visible()
     shot(page, "01-setup-390.png")
@@ -278,6 +421,7 @@ def test_setup_resume(page, context, errors):
     data = stored(page)
     assert data["setup"]["completed"] is True
     shot(page, "02-today-390.png")
+    assert not external_requests, f"unconfigured demo made external requests: {external_requests}"
 
 
 @scenario("Plan drafts, confirms and survives refresh")
@@ -990,22 +1134,283 @@ def test_guide_settings_products(page, context, errors):
     print("      delete-all cleared local storage and returned to an empty demo")
 
 
-@scenario("Static files contain no uploads, network calls or external assets")
-def test_static(page, context, errors):
-    app_text = (ROOT / "app.js").read_text(encoding="utf-8")
-    html_text = (ROOT / "index.html").read_text(encoding="utf-8")
-    css_text = (ROOT / "styles.css").read_text(encoding="utf-8")
+@scenario("Cloud mode: gate, sign-in pull, debounced upsert, demo bypass")
+def test_cloud_mock(page, context, errors):
+    route_cloud(page)
+    goto(page)
+    visible(page, "#auth-gate")
+    gate_text = page.locator("#auth-gate").inner_text().lower()
+    for label in ("sign in", "create account", "continue as demo"):
+        assert label in gate_text, f"gate missing {label!r}: {gate_text}"
+    assert page.locator("#auth-email").is_visible()
+    assert page.locator("#auth-password").get_attribute("type") == "password"
+    assert page.evaluate(f"localStorage.getItem('{KEY}')") is None
+    page.set_viewport_size({"width": 320, "height": 700})
+    assert_no_overflow(page, "auth gate at 320")
+    page.set_viewport_size({"width": 390, "height": 844})
+    print("      configured load shows the gate before any app data is written")
 
-    for token in ("fetch(", "XMLHttpRequest", "WebSocket(", "navigator.sendBeacon"):
-        assert token not in app_text, f"network token in app.js: {token}"
-    for token in ("http://", "https://"):
-        for label, text in (("app.js", app_text), ("index.html", html_text), ("styles.css", css_text)):
-            assert token not in text, f"external URL token in {label}: {token}"
-    assert 'type="file"' not in html_text and "type=file" not in html_text
-    assert "<script src=" in html_text and 'src="app.js"' in html_text
+    page.evaluate(
+        "(state) => localStorage.setItem('__mockSupabaseRow', JSON.stringify(state))",
+        CLOUD_STATE,
+    )
+    page.fill("#auth-email", "cloud@example.com")
+    page.fill("#auth-password", "correct-horse")
+    with page.expect_navigation(wait_until="domcontentloaded", timeout=10000):
+        page.click("#auth-signin")
+    visible(page, "#view-today")
+    assert_text(page, "Cloud City")
+    page.wait_for_selector("#auth-gate", state="hidden")
+    badge = page.locator("#account-badge")
+    assert badge.is_visible(), "account badge missing after sign-in"
+    assert "cloud@example.com" in badge.inner_text()
+    page.set_viewport_size({"width": 320, "height": 700})
+    assert_no_overflow(page, "signed-in today at 320")
+    page.set_viewport_size({"width": 390, "height": 844})
+    data = stored(page)
+    assert data["setup"]["city"] == "Cloud City", data["setup"]
+    assert data["settings"]["units"] == "metric", data["settings"]
+    log = page.evaluate("() => JSON.parse(localStorage.getItem('__mockSupabaseLog') || '[]')")
+    selects = [e for e in log if e["op"] == "select"]
+    assert selects and selects[0]["filter"] == ["user_id", "user-123"], selects
+    assert selects[0]["table"] == "ascension_state", selects[0]
+    print("      sign-in pulled the existing row, replaced localStorage and reloaded")
+
+    page.click("#settings-btn")
+    visible(page, "#view-settings")
+    page.select_option("#settings-units", "imperial")
+    page.wait_for_timeout(1800)
+    log = page.evaluate("() => JSON.parse(localStorage.getItem('__mockSupabaseLog') || '[]')")
+    upserts = [e for e in log if e["op"] == "upsert"]
+    assert upserts, f"no upsert after a storage write: {log}"
+    payload = upserts[-1]["payload"]
+    assert upserts[-1]["table"] == "ascension_state", upserts[-1]
+    assert payload["user_id"] == "user-123", payload
+    assert payload["data"]["setup"]["city"] == "Cloud City", payload
+    assert payload["data"]["settings"]["units"] == "imperial", payload
+    assert payload["updated_at"], payload
+    assert upserts[-1]["options"] == {"onConflict": "user_id"}, upserts[-1]
+    print("      app save debounced 1500ms and upserted the full snapshot")
+
+    demo_context = context.browser.new_context(viewport={"width": 390, "height": 844})
+    demo_page = demo_context.new_page()
+    demo_errors = []
+    demo_page.on("pageerror", lambda exc: demo_errors.append(f"pageerror: {exc}"))
+    demo_page.on("console", lambda msg: demo_errors.append(f"console: {msg.text}") if msg.type == "error" else None)
+    route_cloud(demo_page)
+    demo_page.goto(BASE, wait_until="domcontentloaded")
+    demo_page.wait_for_selector("#auth-gate", state="visible")
+    demo_page.click("#auth-demo")
+    demo_page.wait_for_selector("#auth-gate", state="hidden")
+    demo_page.wait_for_selector("#view-setup", state="visible")
+    assert demo_page.evaluate(f"localStorage.getItem('{KEY}')") is None
+    assert demo_page.evaluate("localStorage.getItem('__mockSupabaseSession')") is None
+    demo_page.check('input[name="ageBand"][value="18+"]')
+    demo_page.click("#setup-primary")
+    demo_page.wait_for_selector("#setup-step-2", state="visible")
+    assert not demo_errors, demo_errors
+    demo_context.close()
+    print("      Continue as demo hides the gate and the original demo still works")
+
+    signup_context = context.browser.new_context(viewport={"width": 390, "height": 844})
+    signup_page = signup_context.new_page()
+    signup_errors = []
+    signup_page.on("pageerror", lambda exc: signup_errors.append(f"pageerror: {exc}"))
+    signup_page.on("console", lambda msg: signup_errors.append(f"console: {msg.text}") if msg.type == "error" else None)
+    route_cloud(signup_page)
+    signup_page.goto(BASE, wait_until="domcontentloaded")
+    signup_page.wait_for_selector("#auth-gate", state="visible")
+    signup_state = json.loads(json.dumps(CLOUD_STATE))
+    signup_state["setup"]["city"] = "Local Town"
+    signup_page.evaluate(
+        "([key, state]) => localStorage.setItem(key, JSON.stringify(state))",
+        [KEY, signup_state],
+    )
+    signup_page.fill("#auth-email", "new@example.com")
+    signup_page.fill("#auth-password", "correct-horse")
+    signup_page.click("#auth-signup")
+    signup_page.wait_for_selector("#auth-gate", state="hidden")
+    signup_page.wait_for_selector("#account-badge", state="visible")
+    signup_page.wait_for_function(
+        "() => JSON.parse(localStorage.getItem('__mockSupabaseLog') || '[]').some(e => e.op === 'upsert')",
+        timeout=5000,
+    )
+    signup_log = signup_page.evaluate("() => JSON.parse(localStorage.getItem('__mockSupabaseLog') || '[]')")
+    signup_upserts = [e for e in signup_log if e["op"] == "upsert"]
+    assert signup_upserts, f"sign-up with no row did not upload the local snapshot: {signup_log}"
+    assert signup_upserts[-1]["payload"]["data"]["setup"]["city"] == "Local Town", signup_upserts[-1]
+    assert signup_page.evaluate(f"localStorage.getItem('{KEY}')") is not None
+
+    with signup_page.expect_navigation(wait_until="domcontentloaded", timeout=10000):
+        signup_page.click("#account-signout")
+    signup_page.wait_for_selector("#auth-gate", state="visible")
+    assert signup_page.evaluate(f"localStorage.getItem('{KEY}')") is None
+    signout_log = signup_page.evaluate("() => JSON.parse(localStorage.getItem('__mockSupabaseLog') || '[]')")
+    assert any(e["op"] == "signOut" for e in signout_log), signout_log
+    assert not signup_errors, signup_errors
+    signup_context.close()
+    print("      sign-up uploaded the local snapshot; sign-out cleared the local copy")
+
+
+@scenario("Cloud restore: newer cloud row replaces a stale local snapshot")
+def test_cloud_restore_stale_local(page, context, errors):
+    route_cloud(page)
+    goto(page)
+    visible(page, "#auth-gate")
+    stale = json.loads(json.dumps(CLOUD_STATE))
+    stale["setup"]["city"] = "Stale Town"
+    stale["settings"]["units"] = "imperial"
+    seed_cloud(
+        page,
+        stale,
+        {"data": CLOUD_STATE, "updated_at": "2026-12-09T00:00:00.000Z"},
+        "2026-01-01T00:00:00.000Z",
+    )
+    page.reload(wait_until="domcontentloaded")
+    visible(page, "#view-today")
+    assert_text(page, "Cloud City")
+    page.wait_for_selector("#auth-gate", state="hidden")
+    data = stored(page)
+    assert data["setup"]["city"] == "Cloud City", data["setup"]
+    assert data["settings"]["units"] == "metric", data["settings"]
+    log = page.evaluate("() => JSON.parse(localStorage.getItem('__mockSupabaseLog') || '[]')")
+    selects = [e for e in log if e["op"] == "select"]
+    assert selects, "restore skipped the cloud pull because local data existed"
+    assert selects[0]["table"] == "ascension_state", selects[0]
+    upserts = [e for e in log if e["op"] == "upsert"]
+    assert not upserts, f"stale local snapshot must not be pushed to the cloud: {upserts}"
+    print("      restore queried the row and hydrated the newer cloud snapshot")
+
+
+@scenario("Cloud save: failed upsert keeps the snapshot and retries on reconnect")
+def test_cloud_upsert_retry(page, context, errors):
+    route_cloud(page)
+    goto(page)
+    visible(page, "#auth-gate")
+    seed_cloud(
+        page,
+        CLOUD_STATE,
+        {"data": CLOUD_STATE, "updated_at": "2026-12-09T00:00:00.000Z"},
+        "2026-12-09T00:00:00.000Z",
+    )
+    page.reload(wait_until="domcontentloaded")
+    visible(page, "#view-today")
+    page.wait_for_selector("#account-badge", state="visible")
+
+    page.evaluate("() => localStorage.setItem('__mockSupabaseFailUpsert', '1')")
+    page.click("#settings-btn")
+    visible(page, "#view-settings")
+    page.select_option("#settings-units", "imperial")
+    page.wait_for_timeout(1900)  # debounce fires, mocked upsert fails
+    log = page.evaluate("() => JSON.parse(localStorage.getItem('__mockSupabaseLog') || '[]')")
+    attempts = [e for e in log if e["op"] == "upsert"]
+    assert attempts, f"no upsert attempt was made: {log}"
+    assert attempts[-1]["payload"]["data"]["settings"]["units"] == "imperial", attempts[-1]
+    cloud_row = page.evaluate("() => JSON.parse(localStorage.getItem('__mockSupabaseRow') || 'null')")
+    assert cloud_row["data"]["settings"]["units"] == "metric", cloud_row
+
+    page.evaluate(
+        "() => { localStorage.setItem('__mockSupabaseFailUpsert', '0');"
+        " window.dispatchEvent(new Event('online')); }"
+    )
+    page.wait_for_function(
+        "() => JSON.parse(localStorage.getItem('__mockSupabaseLog') || '[]')"
+        ".filter(e => e.op === 'upsert').length >= 2",
+        timeout=5000,
+    )
+    log = page.evaluate("() => JSON.parse(localStorage.getItem('__mockSupabaseLog') || '[]')")
+    upserts = [e for e in log if e["op"] == "upsert"]
+    assert upserts[-1]["payload"]["data"]["settings"]["units"] == "imperial", upserts[-1]
+    cloud_row = page.evaluate("() => JSON.parse(localStorage.getItem('__mockSupabaseRow') || 'null')")
+    assert cloud_row["data"]["settings"]["units"] == "imperial", cloud_row
+    print("      failed flush retained the snapshot; reconnect retried it")
+
+
+@scenario("Cloud delete-all pushes an empty state so reload cannot resurrect the row")
+def test_cloud_delete_all(page, context, errors):
+    route_cloud(page)
+    goto(page)
+    visible(page, "#auth-gate")
+    seed_cloud(
+        page,
+        CLOUD_STATE,
+        {"data": CLOUD_STATE, "updated_at": "2026-12-09T00:00:00.000Z"},
+        "2026-12-09T00:00:00.000Z",
+    )
+    page.reload(wait_until="domcontentloaded")
+    visible(page, "#view-today")
+    assert_text(page, "Cloud City")
+
+    page.click("#settings-btn")
+    visible(page, "#view-settings")
+    page.click('[data-action="delete-all"]')
+    visible(page, '[data-action="delete-all-confirm"]')
+    page.click('[data-action="delete-all-confirm"]')
+    visible(page, "#view-today")
+    assert page.evaluate(f"localStorage.getItem('{KEY}')") is None
+    page.wait_for_function(
+        "() => JSON.parse(localStorage.getItem('__mockSupabaseLog') || '[]')"
+        ".some(e => e.op === 'upsert' && Object.keys(e.payload.data).length === 0)",
+        timeout=5000,
+    )
+    cloud_row = page.evaluate("() => JSON.parse(localStorage.getItem('__mockSupabaseRow') || 'null')")
+    assert cloud_row["data"] == {}, cloud_row
+
+    page.reload(wait_until="domcontentloaded")
+    visible(page, "#view-setup")
+    assert_text(page, "How old are you?")
+    body = page.locator("body").inner_text()
+    assert "Cloud City" not in body, body[:300]
+    print("      delete-all pushed an empty row; reload came back to an empty demo")
+
+
+@scenario("Static files contain no uploads, analytics, network calls or external assets")
+def test_static(page, context, errors):
+    files = {
+        name: (ROOT / name).read_text(encoding="utf-8")
+        for name in ("app.js", "index.html", "styles.css", "cloud.js", "supabase-config.js")
+    }
+    app_text = files["app.js"]
+    html_text = files["index.html"]
+    css_text = files["styles.css"]
+    config_text = files["supabase-config.js"]
+
+    # app.js and cloud.js must not hand-roll network calls; cloud.js uses supabase-js.
+    for label in ("app.js", "cloud.js"):
+        for token in ("fetch(", "XMLHttpRequest", "WebSocket(", "navigator.sendBeacon", "FormData"):
+            assert token not in files[label], f"network or upload token in {label}: {token}"
+
+    # Only the supabase-js CDN and a configured Supabase origin may appear over http(s).
+    configured = re.search(r'url:\s*["\']([^"\']*)["\']', config_text)
+    configured_url = (configured.group(1) if configured else "").strip().rstrip("/")
+    allowed_urls = {"https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"}
+    if configured_url:
+        allowed_urls.add(configured_url)
+    for label, text in files.items():
+        for url in re.findall(r"https?://[^\s\"'<>()]+", text):
+            cleaned = url.rstrip(".,;:")
+            assert cleaned in allowed_urls, f"external URL token in {label}: {cleaned}"
+
+    # No uploads, analytics beacons, tracking pixels or third-party embeds.
+    for token in (
+        "googletagmanager", "google-analytics.com", "plausible.io", "posthog",
+        "mixpanel", "hotjar", "segment.com", "facebook.net", "gtag(",
+    ):
+        for label, text in files.items():
+            assert token not in text.lower(), f"analytics token in {label}: {token}"
+    for token in ('type="file"', "type=file", "<input type=file"):
+        assert token not in html_text, f"file upload control in index.html: {token}"
+    assert not re.search(r'(src|href)="https?://', html_text), "remote asset in index.html"
+    assert "src=\"supabase-config.js\"" in html_text
+    assert "src=\"cloud.js\"" in html_text
+    assert "src=\"app.js\"" in html_text
     assert css_text.count("@import") == 0
     assert "url(http" not in css_text
-    print("      offline/static scan clean for index.html, styles.css, app.js")
+    # Shipped config is empty and cloud.js returns before loading anything.
+    assert re.search(r'url:\s*["\']\s*["\']', config_text), "shipped Supabase URL must be empty"
+    assert re.search(r'anonKey:\s*["\']\s*["\']', config_text), "shipped anon key must be empty"
+    assert "if (!PROJECT_URL || !ANON_KEY) return;" in files["cloud.js"]
+    print("      static scan clean: local assets only; sole remote reference is the supabase-js CDN")
 
 
 def main():
@@ -1030,6 +1435,10 @@ def main():
                 test_diet_board,
                 test_diet_hydration_shopping,
                 test_guide_settings_products,
+                test_cloud_mock,
+                test_cloud_restore_stale_local,
+                test_cloud_upsert_retry,
+                test_cloud_delete_all,
                 test_static,
             ):
                 test(browser)

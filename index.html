@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Ascension Pal static demo: a local, sample-data preview of a plain-spoken appearance plan. No accounts, photos or live AI.">
+  <meta name="description" content="Ascension Pal static demo: a local, sample-data preview of a plain-spoken appearance plan. Offline by default; optional email sync when configured. No photos or live AI.">
   <title>Ascension Pal — static demo</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="styles.css">
@@ -193,6 +193,8 @@
     <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
   </div>
 
+  <script src="supabase-config.js"></script>
+  <script src="cloud.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

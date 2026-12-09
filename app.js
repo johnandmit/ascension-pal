@@ -5,6 +5,10 @@
 
   const KEY = 'ascensionPal.demo.v1';
   const DEMO_NOTE = 'Demo only. Sample data, browser-local, no accounts or model connected.';
+  const CLOUD_CONFIGURED = (() => {
+    const cfg = window.ASCENSION_SUPABASE || {};
+    return Boolean(String(cfg.url || '').trim() && String(cfg.anonKey || '').trim());
+  })();
 
   const VIEW_TITLES = {
     setup: 'Set up',
@@ -1789,6 +1793,11 @@
         <p>The live intent is up to 3 real products per action, from NZ retailers near your saved city, within budget, with name, retailer, link, price and retrieval date. If no price was retrieved it must say “price unverified”. The cheapest option and a no-cost alternative always appear, with no affiliate links.</p>${footer}`;
     }
     if (id === 'data') {
+      if (CLOUD_CONFIGURED) {
+        return `<h3 tabindex="-1">Browser-local, with optional account sync</h3>
+        <p>Demo mode stores data only in this browser via localStorage. If you sign in, a copy of the same data is saved to your Supabase project so you can return on another device.</p>
+        <p>Signing out removes the local copy; the cloud row stays until you replace or delete it. There are no analytics, photo uploads or live model calls in either mode.</p>${footer}`;
+      }
       return `<h3 tabindex="-1">Browser-local, no account</h3>
         <p>Demo data is stored only in this browser via localStorage. There is no account, email sign-in, server, analytics, photo upload or live model.</p>
         <p>Export or delete it in Settings, or clear this site’s data in the browser. This demo cannot demonstrate account isolation because it has no accounts. Do not enter real personal or health information.</p>${footer}`;
@@ -1871,11 +1880,19 @@
       <section class="card">
         <h2>Privacy, plainly</h2>
         <ul class="stack" style="gap:8px;margin-top:12px;padding-left:24px">
-          <li>All demo data lives in this browser’s localStorage. There is no server, account, email or auth.</li>
-          <li>Only someone using this browser profile or device can see it. Clearing site data removes it.</li>
+          <li>${CLOUD_CONFIGURED
+            ? 'Your data lives in this browser and, while signed in, a copy syncs to your Supabase project under your user account.'
+            : 'All demo data lives in this browser’s localStorage. There is no server, account, email or auth.'}</li>
+          <li>${CLOUD_CONFIGURED
+            ? 'Only you can read your Supabase row: row-level security limits each account to its own data. Demo mode stays local to this browser.'
+            : 'Only someone using this browser profile or device can see it. Clearing site data removes it.'}</li>
           <li>No real photo, credentials or payment details are requested. The Face Check image is a synthetic illustration.</li>
-          <li>This demo does not claim account isolation, multi-user security or live AI. Those are not built.</li>
-          <li>The demo owner cannot access your data because there is no backend. In a live workspace, an owner or admin could access workspace data as described in its policy.</li>
+          <li>${CLOUD_CONFIGURED
+            ? 'Signed-in rows use per-user row-level security. Demo mode does not claim account isolation or multi-user security.'
+            : 'This demo does not claim account isolation, multi-user security or live AI. Those are not built.'}</li>
+          <li>${CLOUD_CONFIGURED
+            ? 'Signing out removes the local copy and returns this browser to demo mode; the cloud row remains in your Supabase project.'
+            : 'The demo owner cannot access your data because there is no backend. In a live workspace, an owner or admin could access workspace data as described in its policy.'}</li>
         </ul>
       </section>
 
@@ -1897,9 +1914,9 @@
       <section class="card">
         <h2>Demo status</h2>
         <dl class="kv">
-          <div class="kv-row"><dt>Data mode</dt><dd>Browser-local sample</dd></div>
+          <div class="kv-row"><dt>Data mode</dt><dd>${CLOUD_CONFIGURED ? 'Browser-local + optional cloud copy' : 'Browser-local sample'}</dd></div>
           <div class="kv-row"><dt>Storage</dt><dd>${storageOk ? 'Available' : 'Blocked'}</dd></div>
-          <div class="kv-row"><dt>Accounts / auth</dt><dd>Not built</dd></div>
+          <div class="kv-row"><dt>Accounts / auth</dt><dd>${CLOUD_CONFIGURED ? 'Optional email sign-in' : 'Not built'}</dd></div>
           <div class="kv-row"><dt>Live AI / photo upload</dt><dd>Not connected</dd></div>
           <div class="kv-row"><dt>Product search</dt><dd>Not connected</dd></div>
           <div class="kv-row"><dt>Payments / CRM</dt><dd>None</dd></div>
