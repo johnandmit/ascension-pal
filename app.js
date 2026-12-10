@@ -2816,6 +2816,9 @@
       } else if (event.target.matches('[data-form="skincare-product"]')) {
         event.preventDefault();
         saveSkincareProduct();
+      } else if (event.target.matches('[data-form="skincare-product-edit"]')) {
+        event.preventDefault();
+        updateSkincareProduct(event.target);
       }
     });
 
