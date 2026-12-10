@@ -80,6 +80,29 @@
   const TRAINING_NOTE_MAX = 200;
   const TRAINING_SESSION_EXERCISES_MAX = 400;
 
+  // Skincare toolkit. Four starter steps per checklist; every label is editable
+  // and every tick is the user's own. No brand names, products, prices or advice.
+  const SKINCARE_STEP_TEXT_MAX = 90;
+  const SKINCARE_PRODUCT_NAME_MAX = 60;
+  const SKINCARE_PRODUCT_NOTE_MAX = 200;
+  const SKINCARE_PRODUCT_TYPES = [
+    { value: 'cleanser', label: 'Cleanser' },
+    { value: 'moisturiser', label: 'Moisturiser' },
+    { value: 'sunscreen', label: 'Sunscreen' },
+    { value: 'treatment', label: 'Treatment or active' },
+    { value: 'other', label: 'Other' },
+  ];
+  const SKINCARE_STEPS = [
+    { id: 'am-1', slot: 'am', text: 'Rinse with lukewarm water' },
+    { id: 'am-2', slot: 'am', text: 'Cleanse' },
+    { id: 'am-3', slot: 'am', text: 'Moisturise' },
+    { id: 'am-4', slot: 'am', text: 'Sunscreen' },
+    { id: 'pm-1', slot: 'pm', text: 'Remove sunscreen' },
+    { id: 'pm-2', slot: 'pm', text: 'Cleanse' },
+    { id: 'pm-3', slot: 'pm', text: 'Treatment, if you use one' },
+    { id: 'pm-4', slot: 'pm', text: 'Moisturise before bed' },
+  ];
+
   const PRIORITY_ACTIONS = {
     skin: { title: 'Gentle evening cleanse', why: 'A small skin routine is easier to repeat than a long one.' },
     hair: { title: 'Wash and condition twice a week', why: 'A simple wash routine keeps hair looking deliberate.' },
@@ -202,6 +225,11 @@
         schedule: defaultTrainingSchedule(),
         sessions: [],
       },
+      skincare: {
+        routine: defaultSkincareRoutine(),
+        checks: {},
+        products: [],
+      },
       sampleProfile: false,
     };
   }
@@ -257,6 +285,11 @@
         training: {
           schedule: normalizeTrainingSchedule(parsed.training && parsed.training.schedule),
           sessions: normalizeTrainingSessions(parsed.training && parsed.training.sessions),
+        },
+        skincare: {
+          routine: normalizeSkincareRoutine(parsed.skincare && parsed.skincare.routine),
+          checks: normalizeSkincareChecks(parsed.skincare && parsed.skincare.checks),
+          products: normalizeSkincareProducts(parsed.skincare && parsed.skincare.products),
         },
       };
     } catch (e) { return base; }
@@ -672,6 +705,12 @@
         <button class="btn btn-primary btn-block" data-action="open-training" data-focus-key="today-training" style="margin-top:16px">Open training toolkit</button>
       </section>`);
 
+      parts.push(`<section class="card">
+        <h2>Skincare tracker</h2>
+        <p class="lede">${skincareStatusLine()}</p>
+        <button class="btn btn-primary btn-block" data-action="open-skincare" data-focus-key="today-skincare" style="margin-top:16px">Open skincare toolkit</button>
+      </section>`);
+
       if (isUnder18()) {
         parts.push(`<section class="card">
           <p class="meta">Under-18 mode</p>
@@ -992,6 +1031,7 @@
       parts.push(hairToolkitHTML());
       parts.push(dietToolkitHTML());
       parts.push(trainingToolkitHTML());
+      parts.push(skincareToolkitHTML());
       host.innerHTML = parts.join('') + '</div>';
       return;
     }
@@ -1039,6 +1079,7 @@
     parts.push(hairToolkitHTML());
     parts.push(dietToolkitHTML());
     parts.push(trainingToolkitHTML());
+    parts.push(skincareToolkitHTML());
     host.innerHTML = parts.join('') + '</div>';
   }
 
@@ -1756,6 +1797,332 @@
     toast('Training session deleted.');
   }
 
+  /* ---------- Skincare toolkit ---------- */
+
+  function clampSkincareText(value, max) {
+    return String(value == null ? '' : value).slice(0, max);
+  }
+
+  function defaultSkincareRoutine() {
+    return SKINCARE_STEPS.map((step) => ({ id: step.id, slot: step.slot, text: step.text }));
+  }
+
+  function normalizeSkincareRoutine(raw) {
+    const base = defaultSkincareRoutine();
+    if (!Array.isArray(raw)) return base;
+    return base.map((step) => {
+      const saved = raw.find((item) => item && item.id === step.id);
+      if (!saved) return step;
+      return {
+        id: step.id,
+        slot: step.slot,
+        text: clampSkincareText(saved.text, SKINCARE_STEP_TEXT_MAX).trim() || step.text,
+      };
+    });
+  }
+
+  function normalizeSkincareChecks(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+    const valid = new Set(SKINCARE_STEPS.map((step) => step.id));
+    const out = {};
+    Object.keys(raw).forEach((iso) => {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return;
+      const day = raw[iso];
+      if (!day || typeof day !== 'object' || Array.isArray(day)) return;
+      const kept = {};
+      valid.forEach((id) => { if (day[id] === true) kept[id] = true; });
+      if (Object.keys(kept).length) out[iso] = kept;
+    });
+    return out;
+  }
+
+  function normalizeSkincareProducts(raw) {
+    if (!Array.isArray(raw)) return [];
+    return raw.filter((entry) => entry && typeof entry === 'object')
+      .map((entry, index) => ({
+        id: String(entry.id || `skincare-product-${index}`),
+        name: clampSkincareText(entry.name, SKINCARE_PRODUCT_NAME_MAX).trim(),
+        type: SKINCARE_PRODUCT_TYPES.some((t) => t.value === entry.type) ? entry.type : 'other',
+        note: clampSkincareText(entry.note, SKINCARE_PRODUCT_NOTE_MAX).trim(),
+        addedAt: typeof entry.addedAt === 'string' ? entry.addedAt : '',
+      }))
+      .filter((entry) => entry.name);
+  }
+
+  function skincareSlotSteps(slot) {
+    return state.skincare.routine.filter((step) => step.slot === slot);
+  }
+
+  function skincareSlotTicked(slot, iso) {
+    const day = state.skincare.checks[iso] || {};
+    return skincareSlotSteps(slot).filter((step) => day[step.id] === true).length;
+  }
+
+  function skincareTickedCount(iso) {
+    return skincareSlotTicked('am', iso) + skincareSlotTicked('pm', iso);
+  }
+
+  function skincareAmComplete(iso) {
+    const steps = skincareSlotSteps('am');
+    const day = state.skincare.checks[iso] || {};
+    return steps.length > 0 && steps.every((step) => day[step.id] === true);
+  }
+
+  function skincareAmStreak() {
+    let cursor = todayISO();
+    if (!skincareAmComplete(cursor)) cursor = addDaysISO(cursor, -1);
+    let count = 0;
+    while (skincareAmComplete(cursor)) {
+      count += 1;
+      cursor = addDaysISO(cursor, -1);
+    }
+    return count;
+  }
+
+  function skincareStatusLine() {
+    const iso = todayISO();
+    const amSteps = skincareSlotSteps('am');
+    const pmSteps = skincareSlotSteps('pm');
+    const streak = skincareAmStreak();
+    const products = state.skincare.products.length;
+    return `Morning ${skincareSlotTicked('am', iso)} of ${amSteps.length} · Evening ${skincareSlotTicked('pm', iso)} of ${pmSteps.length} · ${streak} day${streak === 1 ? '' : 's'} in a row · ${products} product${products === 1 ? '' : 's'} saved.`;
+  }
+
+  function skincareStepRow(step, day) {
+    const id = step.id;
+    const checked = day[id] === true;
+    return `<div class="skincare-step">
+      <label class="check-row">
+        <input type="checkbox" id="skincare-step-${esc(id)}" data-skincare-step data-step="${esc(id)}"${checked ? ' checked' : ''}>
+        <span>Done</span>
+      </label>
+      <label class="field" style="margin-top:0">
+        <span class="sr-only">Step wording</span>
+        <input id="skincare-text-${esc(id)}" type="text" maxlength="${SKINCARE_STEP_TEXT_MAX}" value="${esc(step.text)}" data-skincare-step-text data-step="${esc(id)}" aria-label="Step wording" autocomplete="off">
+      </label>
+    </div>`;
+  }
+
+  function skincareChecklistHTML() {
+    const iso = todayISO();
+    const day = state.skincare.checks[iso] || {};
+    const am = skincareSlotSteps('am');
+    const pm = skincareSlotSteps('pm');
+    const ticked = skincareTickedCount(iso);
+    const total = am.length + pm.length;
+    const block = (title, steps, slot) => `<div class="card-soft">
+        <div class="section-head"><h3>${title}</h3><span class="pill">${steps.filter((s) => day[s.id]).length} of ${steps.length}</span></div>
+        <div class="stack" style="margin-top:12px">${steps.map((step) => skincareStepRow(step, day)).join('')}</div>
+        <p class="field-help">${slot === 'am' ? 'Morning: keep it short enough to repeat.' : 'Evening: a simple close to the day.'}</p>
+      </div>`;
+    return `<section class="card">
+        <div class="section-head"><h2>Morning and evening checklists</h2><span class="pill${ticked === total ? ' pill-ok' : ''}">${ticked} of ${total} today</span></div>
+        <p class="lede">Tick a step when you do it, and reword any step that does not fit you. Ticks are saved for ${esc(formatLong(iso))} only; tomorrow starts empty.</p>
+        <div class="stack" style="margin-top:16px">
+          ${block('Morning', am, 'am')}
+          ${block('Evening', pm, 'pm')}
+        </div>
+      </section>`;
+  }
+
+  function skincareTypeOption(type, selected) {
+    return `<option value="${esc(type.value)}"${type.value === selected ? ' selected' : ''}>${esc(type.label)}</option>`;
+  }
+
+  function skincareProductItem(product) {
+    const typeLabel = (SKINCARE_PRODUCT_TYPES.find((t) => t.value === product.type) || {}).label || 'Other';
+    return `<div class="item skincare-product" data-product-id="${esc(product.id)}">
+      <div class="item-body">
+        <p class="item-date">${esc(typeLabel)}</p>
+        <p class="item-text"><strong>${esc(product.name)}</strong></p>
+        ${product.note ? `<p class="item-text">${esc(product.note)}</p>` : '<p class="item-text">No note added.</p>'}
+        <details class="skincare-product-edit">
+          <summary>Edit product</summary>
+          <form data-form="skincare-product-edit" data-id="${esc(product.id)}" novalidate style="margin-top:12px">
+            <label class="field" style="margin-top:0">
+              <span class="field-label">Product name</span>
+              <input id="skincare-edit-name-${esc(product.id)}" name="name" type="text" maxlength="${SKINCARE_PRODUCT_NAME_MAX}" value="${esc(product.name)}" autocomplete="off">
+            </label>
+            <label class="field">
+              <span class="field-label">Type</span>
+              <select id="skincare-edit-type-${esc(product.id)}" name="type">${SKINCARE_PRODUCT_TYPES.map((t) => skincareTypeOption(t, product.type)).join('')}</select>
+            </label>
+            <label class="field">
+              <span class="field-label">Notes (optional)</span>
+              <textarea id="skincare-edit-note-${esc(product.id)}" name="note" maxlength="${SKINCARE_PRODUCT_NOTE_MAX}">${esc(product.note)}</textarea>
+            </label>
+            <p class="field-error" data-skincare-edit-error hidden>Add a product name before saving.</p>
+            <button class="btn btn-secondary btn-sm" type="submit" data-focus-key="skincare-edit-save-${esc(product.id)}" style="margin-top:12px">Save changes</button>
+          </form>
+        </details>
+      </div>
+      <button class="btn btn-text" type="button" data-action="skincare-product-remove" data-id="${esc(product.id)}" data-focus-key="skincare-product-${esc(product.id)}" aria-label="Delete ${esc(product.name)} from the product library">Delete</button>
+    </div>`;
+  }
+
+  function skincareProductHTML() {
+    const products = state.skincare.products.slice()
+      .sort((a, b) => String(b.addedAt).localeCompare(String(a.addedAt)));
+    return `<section class="card">
+        <div class="section-head"><h2>Product library and notes</h2><span class="pill">${products.length} saved</span></div>
+        <p class="lede">Keep the products you actually use, with the note you would want in the shop: what it is for and how it felt.</p>
+        <form data-form="skincare-product" novalidate style="margin-top:16px">
+          <label class="field" style="margin-top:0">
+            <span class="field-label">Product name</span>
+            <input id="skincare-product-name" name="name" type="text" maxlength="${SKINCARE_PRODUCT_NAME_MAX}" placeholder="e.g. Gentle cleanser" autocomplete="off">
+          </label>
+          <label class="field">
+            <span class="field-label">Type</span>
+            <select id="skincare-product-type" name="type">${SKINCARE_PRODUCT_TYPES.map((t) => skincareTypeOption(t, 'cleanser')).join('')}</select>
+          </label>
+          <label class="field">
+            <span class="field-label">Notes (optional)</span>
+            <textarea id="skincare-product-note" name="note" maxlength="${SKINCARE_PRODUCT_NOTE_MAX}" placeholder="e.g. Used at night, no stinging, replace in March"></textarea>
+          </label>
+          <p class="field-error" id="skincare-product-error" hidden>Add a product name before saving.</p>
+          <button class="btn btn-primary btn-block" type="submit" data-focus-key="skincare-product-add" style="margin-top:16px">Save product</button>
+        </form>
+        ${products.length ? `<div class="item-list">${products.map((product) => skincareProductItem(product)).join('')}</div>` : '<p class="lede">No products saved yet. One appears here only after you save it.</p>'}
+      </section>`;
+  }
+
+  function skincareMonthCells(iso) {
+    const [year, month] = iso.split('-').map(Number);
+    const firstWeekday = (new Date(`${iso.slice(0, 7)}-01T12:00:00Z`).getUTCDay() + 6) % 7;
+    const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
+    const cells = [];
+    for (let i = 0; i < firstWeekday; i += 1) {
+      cells.push('<div class="skincare-day skincare-day-empty" aria-hidden="true"></div>');
+    }
+    for (let dayNum = 1; dayNum <= daysInMonth; dayNum += 1) {
+      const dayIso = `${iso.slice(0, 7)}-${pad(dayNum)}`;
+      const amComplete = skincareAmComplete(dayIso);
+      const classes = ['skincare-day'];
+      if (dayIso === iso) classes.push('skincare-day-today');
+      if (amComplete) classes.push('skincare-day-am');
+      const label = `${formatLong(dayIso)} — ${amComplete ? 'morning checklist complete' : 'no complete morning checklist saved'}`;
+      cells.push(`<div class="${classes.join(' ')}" data-date="${esc(dayIso)}" title="${esc(label)}" aria-label="${esc(label)}">
+        <span class="skincare-day-num">${dayNum}</span>
+        ${amComplete ? '<span class="skincare-day-dot" aria-hidden="true"></span>' : ''}
+      </div>`);
+    }
+    return cells.join('');
+  }
+
+  function skincareCalendarHTML() {
+    const iso = todayISO();
+    const streak = skincareAmStreak();
+    const monthLabel = (() => {
+      try {
+        return new Intl.DateTimeFormat('en-NZ', { month: 'long', year: 'numeric', timeZone: 'UTC' })
+          .format(new Date(`${iso.slice(0, 7)}-01T12:00:00Z`));
+      } catch (e) { return iso.slice(0, 7); }
+    })();
+    const heads = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
+      .map((day) => `<div class="skincare-calendar-head" aria-hidden="true">${day}</div>`).join('');
+    const amTotal = skincareSlotSteps('am').length;
+    return `<section class="card">
+        <div class="section-head"><h2>Consistency calendar</h2><span class="pill${streak ? ' pill-ok' : ''}">${streak} day${streak === 1 ? '' : 's'} in a row</span></div>
+        <p class="lede">${esc(monthLabel)}. A filled day with a dot marks a day where all ${amTotal} morning steps were ticked. Nothing is assessed.</p>
+        <div class="skincare-calendar" role="group" aria-label="Skincare consistency for ${esc(monthLabel)}" style="margin-top:16px">${heads}${skincareMonthCells(iso)}</div>
+        <p class="field-help">Consecutive days: ${streak}. Counted from saved morning checklists only, ending today or yesterday. Missing a day subtracts nothing from your saved products or notes.</p>
+      </section>`;
+  }
+
+  function skincareToolkitHTML() {
+    return `<section id="skincare-toolkit" class="stack-lg">
+      <section class="card">
+        <p class="meta">Skincare toolkit</p>
+        <h2 style="margin-top:8px">Your routine, products and consistency</h2>
+        <p class="lede">A morning and evening checklist, a product library with your own notes, and a plain calendar of the mornings you kept. This organises what you enter; it does not assess your skin, score it or diagnose anything.</p>
+        <p class="field-help">Saved in this browser with the rest of the demo. No account, no network call, no brand names and no skincare advice.</p>
+      </section>
+      ${skincareChecklistHTML()}
+      ${skincareProductHTML()}
+      ${skincareCalendarHTML()}
+    </section>`;
+  }
+
+  function toggleSkincareStep(input) {
+    const stepId = input.dataset.step;
+    if (!SKINCARE_STEPS.some((step) => step.id === stepId)) return;
+    const iso = todayISO();
+    const day = state.skincare.checks[iso] || {};
+    if (input.checked) day[stepId] = true;
+    else delete day[stepId];
+    if (Object.keys(day).length) state.skincare.checks[iso] = day;
+    else delete state.skincare.checks[iso];
+    save();
+    renderCurrent();
+    toast(input.checked ? 'Step ticked for today.' : 'Step unticked for today.');
+  }
+
+  function saveSkincareStepText(input) {
+    const stepId = input.dataset.step;
+    const step = state.skincare.routine.find((entry) => entry.id === stepId);
+    if (!step) return;
+    const value = clampSkincareText(input.value, SKINCARE_STEP_TEXT_MAX).trim();
+    if (!value) {
+      input.value = step.text;
+      return;
+    }
+    step.text = value;
+    save();
+    toast('Step wording updated.');
+  }
+
+  function saveSkincareProduct() {
+    const nameEl = $('#skincare-product-name');
+    const typeEl = $('#skincare-product-type');
+    const noteEl = $('#skincare-product-note');
+    const error = $('#skincare-product-error');
+    const name = nameEl ? clampSkincareText(nameEl.value, SKINCARE_PRODUCT_NAME_MAX).trim() : '';
+    if (!name) {
+      if (error) error.hidden = false;
+      if (nameEl) nameEl.focus();
+      return;
+    }
+    const type = typeEl && SKINCARE_PRODUCT_TYPES.some((t) => t.value === typeEl.value) ? typeEl.value : 'other';
+    state.skincare.products.push({
+      id: uid('skincare-product'),
+      name,
+      type,
+      note: noteEl ? clampSkincareText(noteEl.value, SKINCARE_PRODUCT_NOTE_MAX).trim() : '',
+      addedAt: new Date().toISOString(),
+    });
+    save();
+    renderCurrent();
+    toast('Product saved in this browser.');
+  }
+
+  function updateSkincareProduct(form) {
+    const product = state.skincare.products.find((entry) => entry.id === form.dataset.id);
+    if (!product) return;
+    const nameField = form.elements.namedItem('name');
+    const typeField = form.elements.namedItem('type');
+    const noteField = form.elements.namedItem('note');
+    const name = nameField ? clampSkincareText(nameField.value, SKINCARE_PRODUCT_NAME_MAX).trim() : '';
+    const error = form.querySelector('[data-skincare-edit-error]');
+    if (!name) {
+      if (error) error.hidden = false;
+      if (nameField) nameField.focus();
+      return;
+    }
+    product.name = name;
+    product.type = typeField && SKINCARE_PRODUCT_TYPES.some((t) => t.value === typeField.value) ? typeField.value : 'other';
+    product.note = noteField ? clampSkincareText(noteField.value, SKINCARE_PRODUCT_NOTE_MAX).trim() : '';
+    save();
+    renderCurrent();
+    toast('Product updated in this browser.');
+  }
+
+  function removeSkincareProduct(id) {
+    state.skincare.products = state.skincare.products.filter((entry) => entry.id !== id);
+    save();
+    renderCurrent();
+    toast('Product deleted.');
+  }
+
   /* ---------- Products ---------- */
 
   function renderProducts() {
@@ -2288,6 +2655,20 @@
           }
         }
       }
+      else if (action === 'open-skincare') {
+        showView('plan');
+        const section = document.getElementById('skincare-toolkit');
+        if (section) {
+          const strip = document.getElementById('demo-strip');
+          const offset = (strip ? strip.offsetHeight : 0) + 8;
+          window.scrollTo(0, Math.max(0, section.getBoundingClientRect().top + window.scrollY - offset));
+          const heading = section.querySelector('h2');
+          if (heading) {
+            heading.setAttribute('tabindex', '-1');
+            heading.focus({ preventScroll: true });
+          }
+        }
+      }
       else if (action === 'toggle-done') toggleDone(id);
       else if (action === 'plan-confirm') confirmPlan();
       else if (action === 'plan-discard') discardPlan();
@@ -2369,6 +2750,7 @@
       else if (action === 'diet-shopping-toggle') toggleDietShopping(id);
       else if (action === 'diet-shopping-remove') removeDietShopping(id);
       else if (action === 'training-session-remove') removeTrainingSession(id);
+      else if (action === 'skincare-product-remove') removeSkincareProduct(id);
     });
 
     $('#setup-back').addEventListener('click', setupBack);
@@ -2431,6 +2813,9 @@
       } else if (event.target.matches('[data-form="training-session"]')) {
         event.preventDefault();
         saveTrainingSession();
+      } else if (event.target.matches('[data-form="skincare-product"]')) {
+        event.preventDefault();
+        saveSkincareProduct();
       }
     });
 
@@ -2450,6 +2835,13 @@
       if (!rest) return;
       const form = rest.closest('form[data-form="training-day"]');
       if (form) saveTrainingDay(form, { rest: true });
+    });
+
+    document.addEventListener('change', (event) => {
+      const step = event.target.closest('[data-skincare-step]');
+      if (step) { toggleSkincareStep(step); return; }
+      const text = event.target.closest('[data-skincare-step-text]');
+      if (text) saveSkincareStepText(text);
     });
 
     document.addEventListener('change', (event) => {

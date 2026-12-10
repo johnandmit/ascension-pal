@@ -788,6 +788,55 @@ details[open] > summary { margin-bottom: var(--s1); }
 .training-day-rest { border-style: dashed; }
 .training-day-rest .field-label { color: var(--muted); }
 
+/* Skincare toolkit */
+.sr-only {
+  position: absolute; width: 1px; height: 1px;
+  padding: 0; margin: -1px; overflow: hidden;
+  clip: rect(0 0 0 0); white-space: nowrap; border: 0;
+}
+.skincare-step {
+  display: flex; flex-direction: column; gap: var(--s2);
+  padding: var(--s3); border: 1px solid var(--line-soft);
+  border-radius: var(--radius-sm); background: var(--surface);
+}
+.skincare-step .field { margin-top: 0; }
+.skincare-step .check-row { margin-top: 0; }
+.skincare-calendar {
+  display: grid; grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: var(--s1);
+}
+.skincare-calendar-head {
+  text-align: center; color: var(--muted);
+  font-size: var(--fs-sm); padding-bottom: var(--s1);
+}
+.skincare-day {
+  position: relative; display: grid; place-items: center;
+  aspect-ratio: 1 / 1; border: 1px solid var(--line-soft);
+  border-radius: var(--radius-sm); background: var(--surface-2);
+  font-size: var(--fs-sm); color: var(--muted);
+}
+.skincare-day-empty { border-color: transparent; background: transparent; }
+.skincare-day-today { box-shadow: inset 0 0 0 1px var(--silver); color: var(--silver-bright); }
+.skincare-day-am {
+  border-color: rgba(154, 217, 180, 0.35);
+  background: var(--ok-bg); color: var(--ok);
+}
+.skincare-day-num { line-height: 1; }
+.skincare-day-dot {
+  position: absolute; bottom: 5px;
+  width: 4px; height: 4px; border-radius: 50%;
+  background: currentColor;
+}
+.skincare-product-edit { margin-top: var(--s2); }
+.skincare-product-edit summary {
+  color: var(--silver); font-size: var(--fs-sm);
+  cursor: pointer; list-style: none;
+}
+.skincare-product-edit summary::-webkit-details-marker { display: none; }
+.skincare-product-edit summary::before { content: "+ "; }
+.skincare-product-edit[open] summary::before { content: "− "; }
+
+
 /* Tabs */
 .tabbar {
   position: fixed;

@@ -17,7 +17,7 @@ import re
 import sys
 import threading
 import traceback
-from datetime import date as date_cls
+from datetime import date as date_cls, timedelta
 from pathlib import Path
 
 from playwright.sync_api import sync_playwright
@@ -153,6 +153,20 @@ def shot(page, name):
 
 def stored(page):
     return page.evaluate(f"() => {{ const raw = localStorage.getItem('{KEY}'); return raw ? JSON.parse(raw) : null; }}")
+
+
+def app_today(page):
+    """Today's date in the timezone the app itself is using."""
+    return page.evaluate(
+        """() => {
+            const raw = localStorage.getItem('ascensionPal.demo.v1');
+            const saved = raw ? JSON.parse(raw) : {};
+            const tz = (saved.setup && saved.setup.timezone) || 'Pacific/Auckland';
+            return new Intl.DateTimeFormat('en-CA', {
+                timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit',
+            }).format(new Date());
+        }"""
+    )
 
 
 def run_face_sample(page):
@@ -1245,6 +1259,193 @@ def test_today_training_entry(page, context, errors):
     print("      training section placement:", placement)
 
 
+@scenario("Skincare routine, product library and consistency calendar persist")
+def test_skincare_toolkit(page, context, errors):
+    goto(page)
+    setup(page)
+    page.click('.tab[data-view="plan"]')
+    visible(page, "#skincare-toolkit")
+    assert_text(page, "Your routine, products and consistency")
+
+    # Two checklists, four rewordable steps each, honest empty states.
+    assert page.locator('[id^="skincare-step-am-"]').count() == 4, "four AM steps expected"
+    assert page.locator('[id^="skincare-step-pm-"]').count() == 4, "four PM steps expected"
+    assert page.locator("[data-skincare-step-text]").count() == 8, "every step must be rewordable"
+    assert page.locator('[data-action="skincare-product-remove"]').count() == 0
+    assert_text(page, "No products saved yet.")
+    assert page.locator(".skincare-day-am").count() == 0, "empty calendar must not invent marks"
+    today_key = app_today(page)
+    month_days = page.evaluate(
+        "iso => { const [y, m] = iso.split('-').map(Number); return new Date(Date.UTC(y, m, 0)).getUTCDate(); }",
+        today_key,
+    )
+    assert page.locator(".skincare-day[data-date]").count() == month_days, "calendar must show the current month"
+
+    # An AM tick and a PM tick save for today and survive a reload.
+    page.check("#skincare-step-am-1")
+    page.wait_for_timeout(160)
+    page.check("#skincare-step-pm-1")
+    page.wait_for_timeout(160)
+    checks = stored(page)["skincare"]["checks"]
+    assert len(checks) == 1, checks
+    day_key = next(iter(checks))
+    assert day_key == today_key, (day_key, today_key)
+    assert sorted(checks[day_key]) == ["am-1", "pm-1"], checks
+    assert page.locator("#skincare-toolkit .pill", has_text="2 of 8 today").count() == 1
+    assert page.locator(".skincare-day-am").count() == 0, "a PM-only day must not earn the morning mark"
+
+    page.reload(wait_until="domcontentloaded")
+    visible(page, "#view-today")
+    assert_text(page, "Morning 1 of 4 · Evening 1 of 4 · 0 days in a row · 0 products saved.")
+    page.click('[data-action="open-skincare"]')
+    visible(page, "#skincare-toolkit")
+    assert page.locator("#skincare-step-am-1").is_checked()
+    assert page.locator("#skincare-step-pm-1").is_checked()
+    assert not page.locator("#skincare-step-am-2").is_checked()
+
+    # Completing all four AM steps marks today on the calendar and starts the streak.
+    for step in ("am-2", "am-3", "am-4"):
+        page.check(f"#skincare-step-{step}")
+        page.wait_for_timeout(140)
+    assert page.locator("#skincare-step-am-4").is_checked()
+    marked = page.locator(f'.skincare-day[data-date="{day_key}"]')
+    assert "skincare-day-am" in (marked.get_attribute("class") or ""), "today must be marked after AM completes"
+    assert page.locator(".skincare-day-am").count() == 1, page.locator(".skincare-day-am").count()
+    assert_text(page, "1 day in a row")
+
+    # A saved yesterday extends the consecutive-day count to two.
+    yesterday = (date_cls.fromisoformat(day_key) - timedelta(days=1)).isoformat()
+    data = stored(page)
+    data["skincare"]["checks"][yesterday] = {f"am-{i}": True for i in range(1, 5)}
+    page.evaluate("payload => localStorage.setItem('ascensionPal.demo.v1', JSON.stringify(payload))", data)
+    page.reload(wait_until="domcontentloaded")
+    visible(page, "#view-today")
+    assert_text(page, "Morning 4 of 4 · Evening 1 of 4 · 2 days in a row · 0 products saved.")
+    page.click('[data-action="open-skincare"]')
+    visible(page, "#skincare-toolkit")
+
+    # Step wording is editable and persists.
+    page.fill("#skincare-text-am-1", "Rinse with cool water")
+    page.press("#skincare-text-am-1", "Tab")
+    page.wait_for_timeout(160)
+    routine = stored(page)["skincare"]["routine"]
+    assert next(s for s in routine if s["id"] == "am-1")["text"] == "Rinse with cool water"
+
+    # Empty product names are refused; a real product saves with its note.
+    page.click('[data-form="skincare-product"] button[type="submit"]')
+    page.wait_for_timeout(160)
+    assert page.locator("#skincare-product-error").is_visible(), "empty product name must be refused"
+    page.fill("#skincare-product-name", "Gentle cleanser")
+    page.select_option("#skincare-product-type", "cleanser")
+    page.fill("#skincare-product-note", "Used at night, no stinging")
+    page.click('[data-form="skincare-product"] button[type="submit"]')
+    wait_text(page, "Gentle cleanser")
+    products = stored(page)["skincare"]["products"]
+    assert len(products) == 1, products
+    product_id = products[0]["id"]
+    assert products[0]["type"] == "cleanser" and products[0]["note"] == "Used at night, no stinging", products[0]
+
+    # The product can be edited, including its type and note.
+    item = page.locator(f'.skincare-product[data-product-id="{product_id}"]')
+    item.locator("summary", has_text="Edit product").click()
+    item.locator('input[name="name"]').fill("Gentle gel cleanser")
+    item.locator('select[name="type"]').select_option("treatment")
+    item.locator('textarea[name="note"]').fill("Night cleanse; replace in March")
+    item.locator('button[type="submit"]').click()
+    wait_text(page, "Night cleanse; replace in March")
+    edited = stored(page)["skincare"]["products"]
+    assert len(edited) == 1, edited
+    assert edited[0]["name"] == "Gentle gel cleanser", edited
+    assert edited[0]["type"] == "treatment", edited
+    assert edited[0]["note"] == "Night cleanse; replace in March", edited
+
+    # The edited product, step wording and ticks all survive a reload.
+    page.reload(wait_until="domcontentloaded")
+    visible(page, "#view-today")
+    page.click('[data-action="open-skincare"]')
+    visible(page, "#skincare-toolkit")
+    assert_text(page, "Gentle gel cleanser")
+    assert_text(page, "Night cleanse; replace in March")
+    assert page.input_value("#skincare-text-am-1") == "Rinse with cool water"
+    assert page.locator("#skincare-step-am-4").is_checked()
+
+    # Deleting the product persists across another reload.
+    page.click(f'[data-action="skincare-product-remove"][data-id="{product_id}"]')
+    page.wait_for_timeout(160)
+    assert stored(page)["skincare"]["products"] == []
+    page.reload(wait_until="domcontentloaded")
+    visible(page, "#view-today")
+    page.click('[data-action="open-skincare"]')
+    visible(page, "#skincare-toolkit")
+    assert_text(page, "No products saved yet.")
+    assert page.locator('[data-action="skincare-product-remove"]').count() == 0
+    assert page.locator(".skincare-day-am").count() >= 1
+    shot(page, "23-skincare-toolkit-390.png")
+    print("      ticks, step wording, product add/edit/delete and calendar marks survived reload")
+
+
+@scenario("Today skincare card reflects progress and opens the plan toolkit")
+def test_today_skincare_entry(page, context, errors):
+    goto(page)
+    setup(page)
+    visible(page, "#view-today")
+    assert_text(page, "Skincare tracker")
+    assert_text(page, "Morning 0 of 4 · Evening 0 of 4 · 0 days in a row · 0 products saved.")
+    order = page.evaluate(
+        """() => {
+            const cards = [...document.querySelectorAll('#today-content section.card')];
+            return {
+                diet: cards.findIndex(c => c.innerText.includes('Diet tracker')),
+                hair: cards.findIndex(c => c.innerText.includes('Hair tracker')),
+                training: cards.findIndex(c => c.innerText.includes('Training tracker')),
+                skincare: cards.findIndex(c => c.innerText.includes('Skincare tracker')),
+            };
+        }"""
+    )
+    assert 0 <= order["diet"] < order["hair"] < order["training"] < order["skincare"], f"tracker card order wrong: {order}"
+    shot(page, "22-today-skincare-card-390.png")
+
+    # A saved yesterday counts toward the streak but today's checklist starts empty.
+    today_key = app_today(page)
+    yesterday = (date_cls.fromisoformat(today_key) - timedelta(days=1)).isoformat()
+    data = stored(page)
+    data["skincare"]["checks"][yesterday] = {f"am-{i}": True for i in range(1, 5)}
+    page.evaluate("payload => localStorage.setItem('ascensionPal.demo.v1', JSON.stringify(payload))", data)
+    page.reload(wait_until="domcontentloaded")
+    visible(page, "#view-today")
+    assert_text(page, "Morning 0 of 4 · Evening 0 of 4 · 1 day in a row · 0 products saved.")
+
+    page.click('[data-action="open-skincare"]')
+    visible(page, "#view-plan")
+    visible(page, "#skincare-toolkit")
+    assert page.locator("#skincare-step-am-1").is_visible()
+    assert not page.locator("#skincare-step-am-1").is_checked(), "a new day must start with an empty checklist"
+    assert not page.locator("#skincare-step-pm-1").is_checked()
+
+    page.check("#skincare-step-am-1")
+    page.wait_for_timeout(140)
+    page.check("#skincare-step-am-2")
+    page.wait_for_timeout(140)
+    page.check("#skincare-step-pm-1")
+    page.wait_for_timeout(140)
+
+    # The Today card mirrors the AM/PM split after the ticks.
+    page.click('.tab[data-view="today"]')
+    visible(page, "#view-today")
+    assert_text(page, "Morning 2 of 4 · Evening 1 of 4 · 1 day in a row · 0 products saved.")
+
+    page.reload(wait_until="domcontentloaded")
+    visible(page, "#view-today")
+    assert_text(page, "Morning 2 of 4 · Evening 1 of 4 · 1 day in a row · 0 products saved.")
+    page.click('[data-action="open-skincare"]')
+    visible(page, "#skincare-toolkit")
+    assert page.locator("#skincare-step-am-1").is_checked()
+    assert page.locator("#skincare-step-am-2").is_checked()
+    assert page.locator("#skincare-step-pm-1").is_checked()
+    assert not page.locator("#skincare-step-pm-2").is_checked()
+    print("      Today skincare card and per-day checklist reset verified")
+
+
 @scenario("Guide is honest, products are not fabricated, export/delete work")
 def test_guide_settings_products(page, context, errors):
     goto(page)
@@ -1609,6 +1810,8 @@ def main():
                 test_diet_hydration_shopping,
                 test_training_toolkit,
                 test_today_training_entry,
+                test_skincare_toolkit,
+                test_today_skincare_entry,
                 test_guide_settings_products,
                 test_cloud_mock,
                 test_cloud_restore_stale_local,
