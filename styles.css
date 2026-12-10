@@ -836,6 +836,23 @@ details[open] > summary { margin-bottom: var(--s1); }
 .skincare-product-edit summary::before { content: "+ "; }
 .skincare-product-edit[open] summary::before { content: "− "; }
 
+/* Hygiene & Products toolkit */
+.hygiene-group + .hygiene-group { margin-top: var(--s4); }
+.hygiene-group .section-head { margin-bottom: 0; }
+.hygiene-routine {
+  display: flex; flex-direction: column; gap: var(--s2);
+  padding: var(--s3); border: 1px solid var(--line-soft);
+  border-radius: var(--radius-sm); background: var(--surface);
+}
+.hygiene-routine .field { margin-top: 0; }
+.hygiene-routine-actions { display: flex; flex-wrap: wrap; gap: var(--s1); }
+.hygiene-routine-actions .btn { min-height: 44px; }
+.hygiene-routine-list .section-head { margin-bottom: 0; }
+.hygiene-flags { display: flex; flex-wrap: wrap; gap: var(--s2) var(--s4); margin-top: var(--s1); }
+.hygiene-flags .check-row { margin-top: 0; min-height: 44px; }
+.hygiene-replenish .section-head { margin-bottom: 0; }
+.hygiene-replenish .section-head .item-text { margin: 0; }
+
 
 /* Tabs */
 .tabbar {

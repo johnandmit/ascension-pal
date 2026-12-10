@@ -4,6 +4,7 @@
   'use strict';
 
   const KEY = 'ascensionPal.demo.v1';
+  const HYGIENE_KEY = 'ascensionPal.hygiene.v1';
   const DEMO_NOTE = 'Demo only. Sample data, browser-local, no accounts or model connected.';
   const CLOUD_CONFIGURED = (() => {
     const cfg = window.ASCENSION_SUPABASE || {};
@@ -103,6 +104,32 @@
     { id: 'pm-4', slot: 'pm', text: 'Moisturise before bed' },
   ];
 
+  // Hygiene & Products toolkit. Starter routines are editable examples, not advice.
+  // The shelf and restock list start empty; every product and note is yours.
+  const HYGIENE_NAME_MAX = 60;
+  const HYGIENE_NOTE_MAX = 200;
+  const HYGIENE_STEP_TEXT_MAX = 90;
+  const HYGIENE_CATEGORIES = [
+    { value: 'body', label: 'Body' },
+    { value: 'hair', label: 'Hair' },
+    { value: 'oral', label: 'Oral' },
+    { value: 'nails', label: 'Nails & Feet' },
+    { value: 'fragrance', label: 'Fragrance' },
+    { value: 'other', label: 'Other' },
+  ];
+  const HYGIENE_DAILY = [
+    { id: 'daily-1', text: 'Shower or wash' },
+    { id: 'daily-2', text: 'Brush teeth, morning and evening' },
+    { id: 'daily-3', text: 'Deodorant' },
+    { id: 'daily-4', text: 'Fresh clothes' },
+  ];
+  const HYGIENE_WEEKLY = [
+    { id: 'weekly-1', text: 'Trim nails' },
+    { id: 'weekly-2', text: 'Change bed sheets' },
+    { id: 'weekly-3', text: 'Clean razor or trimmer' },
+    { id: 'weekly-4', text: 'Wash comb or brush' },
+  ];
+
   const PRIORITY_ACTIONS = {
     skin: { title: 'Gentle evening cleanse', why: 'A small skin routine is easier to repeat than a long one.' },
     hair: { title: 'Wash and condition twice a week', why: 'A simple wash routine keeps hair looking deliberate.' },
@@ -184,6 +211,7 @@
 
   let storageOk = probeStorage();
   let state = loadState();
+  let hygiene = loadHygiene();
   let currentView = 'today';
   let setupConsent = false;
   let faceFailure = false;
@@ -298,6 +326,16 @@
   function save() {
     if (!storageOk) return;
     try { localStorage.setItem(KEY, JSON.stringify(state)); }
+    catch (e) {
+      storageOk = false;
+      const warning = $('#storage-warning');
+      if (warning) warning.hidden = false;
+    }
+  }
+
+  function saveHygiene() {
+    if (!storageOk) return;
+    try { localStorage.setItem(HYGIENE_KEY, JSON.stringify(hygiene)); }
     catch (e) {
       storageOk = false;
       const warning = $('#storage-warning');
@@ -711,6 +749,12 @@
         <button class="btn btn-primary btn-block" data-action="open-skincare" data-focus-key="today-skincare" style="margin-top:16px">Open skincare toolkit</button>
       </section>`);
 
+      parts.push(`<section class="card">
+        <h2>Hygiene tracker</h2>
+        <p class="lede">${hygieneStatusLine()}</p>
+        <button class="btn btn-primary btn-block" data-action="open-hygiene" data-focus-key="today-hygiene" style="margin-top:16px">Open hygiene toolkit</button>
+      </section>`);
+
       if (isUnder18()) {
         parts.push(`<section class="card">
           <p class="meta">Under-18 mode</p>
@@ -1032,6 +1076,7 @@
       parts.push(dietToolkitHTML());
       parts.push(trainingToolkitHTML());
       parts.push(skincareToolkitHTML());
+      parts.push(hygieneToolkitHTML());
       host.innerHTML = parts.join('') + '</div>';
       return;
     }
@@ -1080,6 +1125,7 @@
     parts.push(dietToolkitHTML());
     parts.push(trainingToolkitHTML());
     parts.push(skincareToolkitHTML());
+    parts.push(hygieneToolkitHTML());
     host.innerHTML = parts.join('') + '</div>';
   }
 
@@ -2123,6 +2169,387 @@
     toast('Product deleted.');
   }
 
+  /* ---------- Hygiene & Products toolkit ---------- */
+
+  function clampHygieneText(value, max) {
+    return String(value == null ? '' : value).slice(0, max);
+  }
+
+  function defaultHygiene() {
+    return {
+      version: 1,
+      products: [],
+      daily: HYGIENE_DAILY.map((step) => ({ id: step.id, text: step.text })),
+      weekly: HYGIENE_WEEKLY.map((step) => ({ id: step.id, text: step.text })),
+      replenish: [],
+    };
+  }
+
+  function normalizeHygieneProducts(raw) {
+    if (!Array.isArray(raw)) return [];
+    return raw.filter((entry) => entry && typeof entry === 'object')
+      .map((entry, index) => ({
+        id: String(entry.id || `hygiene-product-${index}`),
+        name: clampHygieneText(entry.name, HYGIENE_NAME_MAX).trim(),
+        category: HYGIENE_CATEGORIES.some((c) => c.value === entry.category) ? entry.category : 'other',
+        note: clampHygieneText(entry.note, HYGIENE_NOTE_MAX).trim(),
+        addedAt: typeof entry.addedAt === 'string' ? entry.addedAt : '',
+      }))
+      .filter((entry) => entry.name);
+  }
+
+  function normalizeHygieneRoutineList(raw, defaults) {
+    if (!Array.isArray(raw)) return defaults.map((step) => ({ id: step.id, text: step.text }));
+    return raw.filter((entry) => entry && typeof entry === 'object')
+      .map((entry, index) => ({
+        id: String(entry.id || `hygiene-step-${index}`),
+        text: clampHygieneText(entry.text, HYGIENE_STEP_TEXT_MAX).trim(),
+      }))
+      .filter((entry) => entry.text);
+  }
+
+  function normalizeHygieneReplenish(raw) {
+    if (!Array.isArray(raw)) return [];
+    return raw.filter((entry) => entry && typeof entry === 'object')
+      .map((entry, index) => ({
+        id: String(entry.id || `hygiene-replenish-${index}`),
+        name: clampHygieneText(entry.name, HYGIENE_NAME_MAX).trim(),
+        low: entry.low === true,
+        done: entry.done === true,
+        addedAt: typeof entry.addedAt === 'string' ? entry.addedAt : '',
+      }))
+      .filter((entry) => entry.name);
+  }
+
+  function loadHygiene() {
+    const base = defaultHygiene();
+    if (!storageOk) return base;
+    try {
+      const raw = localStorage.getItem(HYGIENE_KEY);
+      if (!raw) return base;
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object') return base;
+      return {
+        version: 1,
+        products: normalizeHygieneProducts(parsed.products),
+        daily: normalizeHygieneRoutineList(parsed.daily, HYGIENE_DAILY),
+        weekly: normalizeHygieneRoutineList(parsed.weekly, HYGIENE_WEEKLY),
+        replenish: normalizeHygieneReplenish(parsed.replenish),
+      };
+    } catch (e) { return base; }
+  }
+
+  function hygieneCategoryLabel(value) {
+    return (HYGIENE_CATEGORIES.find((c) => c.value === value) || {}).label || 'Other';
+  }
+
+  function hygieneStatusLine() {
+    const products = hygiene.products.length;
+    const steps = hygiene.daily.length + hygiene.weekly.length;
+    const low = hygiene.replenish.filter((item) => item.low && !item.done).length;
+    const restocked = hygiene.replenish.filter((item) => item.done).length;
+    return `${products} product${products === 1 ? '' : 's'} on the shelf · ${steps} routine step${steps === 1 ? '' : 's'} · ${low} low or due · ${restocked} restocked.`;
+  }
+
+  function hygieneCategoryOption(category, selected) {
+    return `<option value="${esc(category.value)}"${category.value === selected ? ' selected' : ''}>${esc(category.label)}</option>`;
+  }
+
+  function hygieneProductItem(product) {
+    return `<div class="item hygiene-product" data-product-id="${esc(product.id)}">
+      <div class="item-body">
+        <p class="item-date">${esc(hygieneCategoryLabel(product.category))}</p>
+        <p class="item-text"><strong>${esc(product.name)}</strong></p>
+        ${product.note ? `<p class="item-text">${esc(product.note)}</p>` : '<p class="item-text">No note added.</p>'}
+        <details class="skincare-product-edit">
+          <summary>Edit product</summary>
+          <form data-form="hygiene-product-edit" data-id="${esc(product.id)}" novalidate style="margin-top:12px">
+            <label class="field" style="margin-top:0">
+              <span class="field-label">Product name</span>
+              <input id="hygiene-edit-name-${esc(product.id)}" name="name" type="text" maxlength="${HYGIENE_NAME_MAX}" value="${esc(product.name)}" autocomplete="off">
+            </label>
+            <label class="field">
+              <span class="field-label">Category</span>
+              <select id="hygiene-edit-category-${esc(product.id)}" name="category">${HYGIENE_CATEGORIES.map((c) => hygieneCategoryOption(c, product.category)).join('')}</select>
+            </label>
+            <label class="field">
+              <span class="field-label">Notes (optional)</span>
+              <textarea id="hygiene-edit-note-${esc(product.id)}" name="note" maxlength="${HYGIENE_NOTE_MAX}">${esc(product.note)}</textarea>
+            </label>
+            <p class="field-error" data-hygiene-edit-error hidden>Add a product name before saving.</p>
+            <button class="btn btn-secondary btn-sm" type="submit" data-focus-key="hygiene-edit-save-${esc(product.id)}" style="margin-top:12px">Save changes</button>
+          </form>
+        </details>
+      </div>
+      <button class="btn btn-text" type="button" data-action="hygiene-product-remove" data-id="${esc(product.id)}" data-focus-key="hygiene-product-${esc(product.id)}" aria-label="Delete ${esc(product.name)} from the grooming shelf">Delete</button>
+    </div>`;
+  }
+
+  function hygieneShelfHTML() {
+    const total = hygiene.products.length;
+    const groups = HYGIENE_CATEGORIES
+      .map((category) => ({ category, items: hygiene.products.filter((p) => p.category === category.value) }))
+      .filter((group) => group.items.length);
+    return `<section class="card">
+        <div class="section-head"><h2>Grooming shelf</h2><span class="pill">${total} saved</span></div>
+        <p class="lede">Group what you use by category, with the note you would want in the shop. Nothing is bought, searched or linked here.</p>
+        <form data-form="hygiene-product" novalidate style="margin-top:16px">
+          <label class="field" style="margin-top:0">
+            <span class="field-label">Product name</span>
+            <input id="hygiene-product-name" name="name" type="text" maxlength="${HYGIENE_NAME_MAX}" placeholder="e.g. Body wash" autocomplete="off">
+          </label>
+          <label class="field">
+            <span class="field-label">Category</span>
+            <select id="hygiene-product-category" name="category">${HYGIENE_CATEGORIES.map((c) => hygieneCategoryOption(c, 'body')).join('')}</select>
+          </label>
+          <label class="field">
+            <span class="field-label">Notes (optional)</span>
+            <textarea id="hygiene-product-note" name="note" maxlength="${HYGIENE_NOTE_MAX}" placeholder="e.g. Unscented, buy the large one"></textarea>
+          </label>
+          <p class="field-error" id="hygiene-product-error" hidden>Add a product name before saving.</p>
+          <button class="btn btn-primary btn-block" type="submit" data-focus-key="hygiene-product-add" style="margin-top:16px">Save product</button>
+        </form>
+        ${total
+          ? `<div class="stack" style="margin-top:16px">${groups.map((group) => `<div class="hygiene-group" data-category="${esc(group.category.value)}">
+              <div class="section-head"><h3>${esc(group.category.label)}</h3><span class="pill">${group.items.length}</span></div>
+              <div class="item-list" style="margin-top:8px">${group.items.map((product) => hygieneProductItem(product)).join('')}</div>
+            </div>`).join('')}</div>`
+          : '<p class="lede" style="margin-top:16px">No products saved yet. One appears here only after you save it.</p>'}
+      </section>`;
+  }
+
+  function hygieneRoutineRow(item, listKey, index, total) {
+    const label = listKey === 'weekly' ? 'Weekly' : 'Daily';
+    return `<div class="hygiene-routine" data-routine-id="${esc(item.id)}">
+      <label class="field" style="margin-top:0">
+        <span class="sr-only">${label} routine step ${index + 1}</span>
+        <input id="hygiene-${listKey}-text-${esc(item.id)}" type="text" maxlength="${HYGIENE_STEP_TEXT_MAX}" value="${esc(item.text)}" data-hygiene-routine-text data-list="${listKey}" data-id="${esc(item.id)}" autocomplete="off">
+      </label>
+      <div class="hygiene-routine-actions">
+        <button class="btn btn-text btn-sm" type="button" data-action="hygiene-routine-up" data-list="${listKey}" data-id="${esc(item.id)}" data-focus-key="hygiene-${listKey}-up-${esc(item.id)}" aria-label="Move ${esc(item.text)} up"${index === 0 ? ' disabled' : ''}>Up</button>
+        <button class="btn btn-text btn-sm" type="button" data-action="hygiene-routine-down" data-list="${listKey}" data-id="${esc(item.id)}" data-focus-key="hygiene-${listKey}-down-${esc(item.id)}" aria-label="Move ${esc(item.text)} down"${index === total - 1 ? ' disabled' : ''}>Down</button>
+        <button class="btn btn-text btn-sm" type="button" data-action="hygiene-routine-remove" data-list="${listKey}" data-id="${esc(item.id)}" data-focus-key="hygiene-${listKey}-remove-${esc(item.id)}" aria-label="Remove ${esc(item.text)} from the ${listKey} routine">Remove</button>
+      </div>
+    </div>`;
+  }
+
+  function hygieneRoutineHTML(listKey, title, hint) {
+    const items = hygiene[listKey];
+    return `<div class="card-soft hygiene-routine-list" data-list="${listKey}">
+        <div class="section-head"><h3>${title}</h3><span class="pill">${items.length} step${items.length === 1 ? '' : 's'}</span></div>
+        <p class="field-help">${hint}</p>
+        <div class="stack" style="margin-top:12px">${items.map((item, index) => hygieneRoutineRow(item, listKey, index, items.length)).join('')}</div>
+        <form data-form="hygiene-routine" data-list="${listKey}" novalidate style="margin-top:12px">
+          <label class="field" style="margin-top:0">
+            <span class="sr-only">New ${listKey} routine step</span>
+            <input id="hygiene-${listKey}-new" name="text" type="text" maxlength="${HYGIENE_STEP_TEXT_MAX}" placeholder="Add a ${listKey} step" autocomplete="off">
+          </label>
+          <button class="btn btn-secondary btn-block btn-sm" type="submit" data-focus-key="hygiene-${listKey}-add" style="margin-top:8px">Add ${listKey} step</button>
+        </form>
+      </div>`;
+  }
+
+  function hygieneReplenishItem(item) {
+    const stateWord = item.done ? 'Restocked' : (item.low ? 'Low' : 'In stock');
+    const pillClass = item.done ? 'pill pill-ok' : (item.low ? 'pill pill-warn' : 'pill');
+    return `<div class="item hygiene-replenish" data-replenish-id="${esc(item.id)}">
+      <div class="item-body">
+        <div class="section-head"><p class="item-text"><strong>${esc(item.name)}</strong></p><span class="${pillClass}">${stateWord}</span></div>
+        <div class="hygiene-flags">
+          <label class="check-row"><input type="checkbox" data-hygiene-low data-id="${esc(item.id)}"${item.low ? ' checked' : ''}><span>Running low</span></label>
+          <label class="check-row"><input type="checkbox" data-hygiene-restocked data-id="${esc(item.id)}"${item.done ? ' checked' : ''}><span>Restocked</span></label>
+        </div>
+      </div>
+      <button class="btn btn-text" type="button" data-action="hygiene-replenish-remove" data-id="${esc(item.id)}" data-focus-key="hygiene-replenish-${esc(item.id)}" aria-label="Delete ${esc(item.name)} from the restock list">Delete</button>
+    </div>`;
+  }
+
+  function hygieneReplenishHTML() {
+    const items = hygiene.replenish;
+    return `<section class="card">
+        <div class="section-head"><h2>Replenishment checklist</h2><span class="pill">${items.length} tracked</span></div>
+        <p class="lede">Flag what is running low, then tick Restocked when you replace it. The list stays in this browser and nothing is ordered.</p>
+        <form data-form="hygiene-replenish" novalidate style="margin-top:16px">
+          <label class="field" style="margin-top:0">
+            <span class="field-label">Item to track</span>
+            <input id="hygiene-replenish-name" name="name" type="text" maxlength="${HYGIENE_NAME_MAX}" placeholder="e.g. Deodorant" autocomplete="off">
+          </label>
+          <p class="field-error" id="hygiene-replenish-error" hidden>Add an item name before saving.</p>
+          <button class="btn btn-primary btn-block" type="submit" data-focus-key="hygiene-replenish-add" style="margin-top:16px">Add to restock list</button>
+        </form>
+        ${items.length ? `<div class="item-list">${items.map((item) => hygieneReplenishItem(item)).join('')}</div>` : '<p class="lede">No items tracked yet. Add one when it is getting low.</p>'}
+      </section>`;
+  }
+
+  function hygieneToolkitHTML() {
+    return `<section id="hygiene-toolkit" class="stack-lg">
+      <section class="card">
+        <p class="meta">Hygiene &amp; Products toolkit</p>
+        <h2 style="margin-top:8px">Your shelf, routines and restock list</h2>
+        <p class="lede">A categorized grooming shelf, two routines you can reword and reorder, and a checklist for what needs replacing. This organises what you enter; it does not assess your body or recommend products.</p>
+        <p class="field-help">Saved in this browser only. No account, no network call and no brand names or health claims.</p>
+      </section>
+      ${hygieneShelfHTML()}
+      <section class="card">
+        <div class="section-head"><h2>Daily and weekly routines</h2><span class="pill">${hygiene.daily.length + hygiene.weekly.length} steps</span></div>
+        <p class="lede">Two lists you control: daily basics and weekly upkeep. Reword any step, reorder with Up and Down, or remove what does not fit.</p>
+        <div class="stack" style="margin-top:16px">
+          ${hygieneRoutineHTML('daily', 'Daily routine', 'Every day. Keep it short enough to repeat.')}
+          ${hygieneRoutineHTML('weekly', 'Weekly routine', 'Once a week, or as needed.')}
+        </div>
+      </section>
+      ${hygieneReplenishHTML()}
+    </section>`;
+  }
+
+  function saveHygieneProduct() {
+    const nameEl = $('#hygiene-product-name');
+    const categoryEl = $('#hygiene-product-category');
+    const noteEl = $('#hygiene-product-note');
+    const error = $('#hygiene-product-error');
+    const name = nameEl ? clampHygieneText(nameEl.value, HYGIENE_NAME_MAX).trim() : '';
+    if (!name) {
+      if (error) error.hidden = false;
+      if (nameEl) nameEl.focus();
+      return;
+    }
+    const category = categoryEl && HYGIENE_CATEGORIES.some((c) => c.value === categoryEl.value) ? categoryEl.value : 'other';
+    hygiene.products.push({
+      id: uid('hygiene-product'),
+      name,
+      category,
+      note: noteEl ? clampHygieneText(noteEl.value, HYGIENE_NOTE_MAX).trim() : '',
+      addedAt: new Date().toISOString(),
+    });
+    saveHygiene();
+    renderCurrent();
+    toast('Product saved on your grooming shelf.');
+  }
+
+  function updateHygieneProduct(form) {
+    const product = hygiene.products.find((entry) => entry.id === form.dataset.id);
+    if (!product) return;
+    const nameField = form.elements.namedItem('name');
+    const categoryField = form.elements.namedItem('category');
+    const noteField = form.elements.namedItem('note');
+    const name = nameField ? clampHygieneText(nameField.value, HYGIENE_NAME_MAX).trim() : '';
+    const error = form.querySelector('[data-hygiene-edit-error]');
+    if (!name) {
+      if (error) error.hidden = false;
+      if (nameField) nameField.focus();
+      return;
+    }
+    product.name = name;
+    product.category = categoryField && HYGIENE_CATEGORIES.some((c) => c.value === categoryField.value) ? categoryField.value : 'other';
+    product.note = noteField ? clampHygieneText(noteField.value, HYGIENE_NOTE_MAX).trim() : '';
+    saveHygiene();
+    renderCurrent();
+    toast('Product updated on your grooming shelf.');
+  }
+
+  function removeHygieneProduct(id) {
+    hygiene.products = hygiene.products.filter((entry) => entry.id !== id);
+    saveHygiene();
+    renderCurrent();
+    toast('Product deleted from the shelf.');
+  }
+
+  function addHygieneRoutine(form) {
+    const listKey = form.dataset.list === 'weekly' ? 'weekly' : 'daily';
+    const field = form.elements.namedItem('text');
+    const value = field ? clampHygieneText(field.value, HYGIENE_STEP_TEXT_MAX).trim() : '';
+    if (!value) {
+      if (field) field.focus();
+      return;
+    }
+    hygiene[listKey].push({ id: uid(`hygiene-${listKey}`), text: value });
+    saveHygiene();
+    renderCurrent();
+    toast(`${listKey === 'weekly' ? 'Weekly' : 'Daily'} routine step added.`);
+  }
+
+  function saveHygieneRoutineText(input) {
+    const listKey = input.dataset.list === 'weekly' ? 'weekly' : 'daily';
+    const item = hygiene[listKey].find((entry) => entry.id === input.dataset.id);
+    if (!item) return;
+    const value = clampHygieneText(input.value, HYGIENE_STEP_TEXT_MAX).trim();
+    if (!value) {
+      input.value = item.text;
+      return;
+    }
+    item.text = value;
+    saveHygiene();
+    toast('Routine step updated.');
+  }
+
+  function moveHygieneRoutine(listKey, id, delta) {
+    const list = listKey === 'weekly' ? hygiene.weekly : hygiene.daily;
+    const index = list.findIndex((entry) => entry.id === id);
+    const target = index + delta;
+    if (index < 0 || target < 0 || target >= list.length) return;
+    const [item] = list.splice(index, 1);
+    list.splice(target, 0, item);
+    saveHygiene();
+    renderCurrent();
+    toast('Routine step reordered.');
+  }
+
+  function removeHygieneRoutine(listKey, id) {
+    const key = listKey === 'weekly' ? 'weekly' : 'daily';
+    hygiene[key] = hygiene[key].filter((entry) => entry.id !== id);
+    saveHygiene();
+    renderCurrent();
+    toast('Routine step removed.');
+  }
+
+  function addHygieneReplenish() {
+    const nameEl = $('#hygiene-replenish-name');
+    const error = $('#hygiene-replenish-error');
+    const name = nameEl ? clampHygieneText(nameEl.value, HYGIENE_NAME_MAX).trim() : '';
+    if (!name) {
+      if (error) error.hidden = false;
+      if (nameEl) nameEl.focus();
+      return;
+    }
+    hygiene.replenish.push({
+      id: uid('hygiene-replenish'),
+      name,
+      low: true,
+      done: false,
+      addedAt: new Date().toISOString(),
+    });
+    saveHygiene();
+    renderCurrent();
+    toast('Item added to the restock list.');
+  }
+
+  function toggleHygieneLow(input) {
+    const item = hygiene.replenish.find((entry) => entry.id === input.dataset.id);
+    if (!item) return;
+    item.low = input.checked;
+    if (item.low) item.done = false;
+    saveHygiene();
+    renderCurrent();
+    toast(item.low ? 'Marked as running low.' : 'Marked as in stock.');
+  }
+
+  function toggleHygieneRestocked(input) {
+    const item = hygiene.replenish.find((entry) => entry.id === input.dataset.id);
+    if (!item) return;
+    item.done = input.checked;
+    if (item.done) item.low = false;
+    saveHygiene();
+    renderCurrent();
+    toast(item.done ? 'Marked as restocked.' : 'Restocked mark cleared.');
+  }
+
+  function removeHygieneReplenish(id) {
+    hygiene.replenish = hygiene.replenish.filter((entry) => entry.id !== id);
+    saveHygiene();
+    renderCurrent();
+    toast('Item removed from the restock list.');
+  }
+
   /* ---------- Products ---------- */
 
   function renderProducts() {
@@ -2559,6 +2986,7 @@
       exportedAt: new Date().toISOString(),
       note: 'Sample/demo data from browser localStorage. No real account, photo or payment data.',
       state,
+      hygiene,
     });
     toast('Demo data export started.');
   }
@@ -2576,8 +3004,10 @@
 
   function deleteAllData() {
     state = defaultState();
+    hygiene = defaultHygiene();
     if (storageOk) {
       try { localStorage.removeItem(KEY); } catch (e) { /* no-op */ }
+      try { localStorage.removeItem(HYGIENE_KEY); } catch (e) { /* no-op */ }
     }
     confirmDelete = false;
     setupConsent = false;
@@ -2658,6 +3088,20 @@
       else if (action === 'open-skincare') {
         showView('plan');
         const section = document.getElementById('skincare-toolkit');
+        if (section) {
+          const strip = document.getElementById('demo-strip');
+          const offset = (strip ? strip.offsetHeight : 0) + 8;
+          window.scrollTo(0, Math.max(0, section.getBoundingClientRect().top + window.scrollY - offset));
+          const heading = section.querySelector('h2');
+          if (heading) {
+            heading.setAttribute('tabindex', '-1');
+            heading.focus({ preventScroll: true });
+          }
+        }
+      }
+      else if (action === 'open-hygiene') {
+        showView('plan');
+        const section = document.getElementById('hygiene-toolkit');
         if (section) {
           const strip = document.getElementById('demo-strip');
           const offset = (strip ? strip.offsetHeight : 0) + 8;
@@ -2751,6 +3195,11 @@
       else if (action === 'diet-shopping-remove') removeDietShopping(id);
       else if (action === 'training-session-remove') removeTrainingSession(id);
       else if (action === 'skincare-product-remove') removeSkincareProduct(id);
+      else if (action === 'hygiene-product-remove') removeHygieneProduct(id);
+      else if (action === 'hygiene-routine-up') moveHygieneRoutine(trigger.dataset.list, id, -1);
+      else if (action === 'hygiene-routine-down') moveHygieneRoutine(trigger.dataset.list, id, 1);
+      else if (action === 'hygiene-routine-remove') removeHygieneRoutine(trigger.dataset.list, id);
+      else if (action === 'hygiene-replenish-remove') removeHygieneReplenish(id);
     });
 
     $('#setup-back').addEventListener('click', setupBack);
@@ -2819,6 +3268,18 @@
       } else if (event.target.matches('[data-form="skincare-product-edit"]')) {
         event.preventDefault();
         updateSkincareProduct(event.target);
+      } else if (event.target.matches('[data-form="hygiene-product"]')) {
+        event.preventDefault();
+        saveHygieneProduct();
+      } else if (event.target.matches('[data-form="hygiene-product-edit"]')) {
+        event.preventDefault();
+        updateHygieneProduct(event.target);
+      } else if (event.target.matches('[data-form="hygiene-routine"]')) {
+        event.preventDefault();
+        addHygieneRoutine(event.target);
+      } else if (event.target.matches('[data-form="hygiene-replenish"]')) {
+        event.preventDefault();
+        addHygieneReplenish();
       }
     });
 
@@ -2848,6 +3309,15 @@
     });
 
     document.addEventListener('change', (event) => {
+      const routine = event.target.closest('[data-hygiene-routine-text]');
+      if (routine) { saveHygieneRoutineText(routine); return; }
+      const low = event.target.closest('[data-hygiene-low]');
+      if (low) { toggleHygieneLow(low); return; }
+      const restocked = event.target.closest('[data-hygiene-restocked]');
+      if (restocked) toggleHygieneRestocked(restocked);
+    });
+
+    document.addEventListener('change', (event) => {
       const input = event.target.closest('[data-edit-field]');
       if (!input) return;
       const action = state.plan.actions.find((a) => a.id === input.dataset.editId);
@@ -2868,6 +3338,9 @@
     window.addEventListener('storage', (event) => {
       if (event.key === KEY) {
         state = loadState();
+        renderCurrent();
+      } else if (event.key === HYGIENE_KEY) {
+        hygiene = loadHygiene();
         renderCurrent();
       }
     });

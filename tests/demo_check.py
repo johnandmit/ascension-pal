@@ -26,6 +26,7 @@ ROOT = Path(__file__).resolve().parent.parent
 SHOTS = ROOT / "tests" / "screenshots"
 BASE = ""
 KEY = "ascensionPal.demo.v1"
+HYGIENE_KEY = "ascensionPal.hygiene.v1"
 RESULTS = []
 
 
@@ -153,6 +154,17 @@ def shot(page, name):
 
 def stored(page):
     return page.evaluate(f"() => {{ const raw = localStorage.getItem('{KEY}'); return raw ? JSON.parse(raw) : null; }}")
+
+
+def hygiene_stored(page):
+    return page.evaluate(
+        f"() => {{ const raw = localStorage.getItem('{HYGIENE_KEY}'); return raw ? JSON.parse(raw) : null; }}"
+    )
+
+
+def open_hygiene(page):
+    page.click('[data-action="open-hygiene"]')
+    visible(page, "#hygiene-toolkit")
 
 
 def app_today(page):
@@ -1446,6 +1458,202 @@ def test_today_skincare_entry(page, context, errors):
     print("      Today skincare card and per-day checklist reset verified")
 
 
+@scenario("Hygiene shelf groups products by category and supports add, edit and delete")
+def test_hygiene_shelf(page, context, errors):
+    goto(page)
+    setup(page)
+    page.click('.tab[data-view="plan"]')
+    visible(page, "#hygiene-toolkit")
+    assert_text(page, "Your shelf, routines and restock list")
+    assert_text(page, "No products saved yet.")
+    assert page.locator(".hygiene-group").count() == 0, "empty shelf must not invent categories"
+
+    # An empty name is refused; a real product saves into its category.
+    page.click('[data-form="hygiene-product"] button[type="submit"]')
+    page.wait_for_timeout(160)
+    assert page.locator("#hygiene-product-error").is_visible(), "empty product name must be refused"
+    page.fill("#hygiene-product-name", "Body wash")
+    page.select_option("#hygiene-product-category", "body")
+    page.fill("#hygiene-product-note", "Unscented, large bottle")
+    page.click('[data-form="hygiene-product"] button[type="submit"]')
+    wait_text(page, "Body wash")
+    page.fill("#hygiene-product-name", "Toothpaste")
+    page.select_option("#hygiene-product-category", "oral")
+    page.click('[data-form="hygiene-product"] button[type="submit"]')
+    wait_text(page, "Toothpaste")
+
+    products = hygiene_stored(page)["products"]
+    assert len(products) == 2, products
+    body_id = next(p["id"] for p in products if p["name"] == "Body wash")
+    assert next(p for p in products if p["name"] == "Body wash")["category"] == "body", products
+    assert next(p for p in products if p["name"] == "Toothpaste")["category"] == "oral", products
+    groups = page.evaluate(
+        "() => [...document.querySelectorAll('.hygiene-group')].map(g => g.dataset.category)"
+    )
+    assert groups == ["body", "oral"], f"shelf grouping/order wrong: {groups}"
+    assert page.locator("#hygiene-toolkit .pill", has_text="2 saved").count() == 1
+
+    # The product can be reworded and moved to another category.
+    item = page.locator(f'.hygiene-product[data-product-id="{body_id}"]')
+    item.locator("summary", has_text="Edit product").click()
+    item.locator('input[name="name"]').fill("Cedar wash bar")
+    item.locator('select[name="category"]').select_option("fragrance")
+    item.locator('textarea[name="note"]').fill("Cedar scent, paper wrap")
+    item.locator('button[type="submit"]').click()
+    wait_text(page, "Cedar scent, paper wrap")
+    edited = hygiene_stored(page)["products"]
+    assert next(p for p in edited if p["id"] == body_id)["name"] == "Cedar wash bar", edited
+    assert next(p for p in edited if p["id"] == body_id)["category"] == "fragrance", edited
+    groups = page.evaluate(
+        "() => [...document.querySelectorAll('.hygiene-group')].map(g => g.dataset.category)"
+    )
+    assert groups == ["oral", "fragrance"], f"edited category must regroup the shelf: {groups}"
+
+    # Shelf contents survive a reload.
+    page.reload(wait_until="domcontentloaded")
+    visible(page, "#view-today")
+    assert_text(page, "2 products on the shelf · 8 routine steps · 0 low or due · 0 restocked.")
+    open_hygiene(page)
+    assert_text(page, "Cedar wash bar")
+    assert_text(page, "Toothpaste")
+    assert page.locator(".hygiene-group").count() == 2
+
+    # Deleting the edited product persists across another reload.
+    page.click(f'[data-action="hygiene-product-remove"][data-id="{body_id}"]')
+    page.wait_for_timeout(160)
+    assert len(hygiene_stored(page)["products"]) == 1, hygiene_stored(page)["products"]
+    page.reload(wait_until="domcontentloaded")
+    visible(page, "#view-today")
+    open_hygiene(page)
+    assert_text(page, "Toothpaste")
+    body = page.locator("body").inner_text()
+    assert "Cedar wash bar" not in body, "deleted product must not return after reload"
+    assert page.locator('[data-action="hygiene-product-remove"]').count() == 1
+    shot(page, "24-hygiene-toolkit-390.png")
+    print("      shelf add, category grouping, edit/regroup and delete survived reload")
+
+
+@scenario("Hygiene routines reword, reorder and replenishment states persist")
+def test_hygiene_routines_replenish(page, context, errors):
+    goto(page)
+    setup(page)
+    page.click('.tab[data-view="plan"]')
+    visible(page, "#hygiene-toolkit")
+    assert page.locator('#hygiene-toolkit [data-list="daily"] [data-routine-id]').count() == 4, "four seeded daily steps expected"
+    assert page.locator('#hygiene-toolkit [data-list="weekly"] [data-routine-id]').count() == 4, "four seeded weekly steps expected"
+
+    # Rewording a step saves on blur.
+    page.fill("#hygiene-daily-text-daily-1", "Shower and wash hair")
+    page.press("#hygiene-daily-text-daily-1", "Tab")
+    page.wait_for_timeout(160)
+    daily = hygiene_stored(page)["daily"]
+    assert next(s for s in daily if s["id"] == "daily-1")["text"] == "Shower and wash hair", daily
+
+    # A new daily step appends, then moves up twice.
+    page.fill("#hygiene-daily-new", "Apply moisturiser after shower")
+    page.click('[data-form="hygiene-routine"][data-list="daily"] button[type="submit"]')
+    page.wait_for_timeout(200)
+    daily = hygiene_stored(page)["daily"]
+    assert len(daily) == 5, daily
+    assert daily[-1]["text"] == "Apply moisturiser after shower", daily
+    new_id = daily[-1]["id"]
+    page.click(f'[data-action="hygiene-routine-up"][data-list="daily"][data-id="{new_id}"]')
+    page.wait_for_timeout(160)
+    page.click(f'[data-action="hygiene-routine-up"][data-list="daily"][data-id="{new_id}"]')
+    page.wait_for_timeout(160)
+    daily = hygiene_stored(page)["daily"]
+    assert [s["id"] for s in daily].index(new_id) == 2, daily
+
+    # A weekly step can be removed.
+    page.click('[data-action="hygiene-routine-remove"][data-list="weekly"][data-id="weekly-4"]')
+    page.wait_for_timeout(160)
+    weekly = hygiene_stored(page)["weekly"]
+    assert len(weekly) == 3 and all(s["id"] != "weekly-4" for s in weekly), weekly
+    assert page.locator("#hygiene-toolkit .pill", has_text="8 steps").count() == 1
+
+    # The restock list starts empty, then an added item starts low and can be restocked.
+    assert_text(page, "No items tracked yet.")
+    page.fill("#hygiene-replenish-name", "Deodorant")
+    page.click('[data-form="hygiene-replenish"] button[type="submit"]')
+    wait_text(page, "Deodorant")
+    items = hygiene_stored(page)["replenish"]
+    assert len(items) == 1 and items[0]["low"] is True and items[0]["done"] is False, items
+    item_id = items[0]["id"]
+    page.uncheck(f'[data-hygiene-low][data-id="{item_id}"]')
+    page.wait_for_timeout(160)
+    assert hygiene_stored(page)["replenish"][0]["low"] is False, hygiene_stored(page)["replenish"]
+    page.check(f'[data-hygiene-restocked][data-id="{item_id}"]')
+    page.wait_for_timeout(160)
+    restocked = hygiene_stored(page)["replenish"][0]
+    assert restocked["done"] is True and restocked["low"] is False, restocked
+
+    # Routine edits and the restock mark survive a reload.
+    page.reload(wait_until="domcontentloaded")
+    visible(page, "#view-today")
+    assert_text(page, "0 products on the shelf · 8 routine steps · 0 low or due · 1 restocked.")
+    open_hygiene(page)
+    assert page.input_value("#hygiene-daily-text-daily-1") == "Shower and wash hair"
+    order = page.evaluate(
+        "() => [...document.querySelectorAll('.hygiene-routine-list[data-list=\"daily\"] .hygiene-routine')].map(r => r.dataset.routineId)"
+    )
+    assert order.index(new_id) == 2, order
+    assert page.locator('#hygiene-toolkit [data-list="weekly"] [data-routine-id]').count() == 3
+    assert page.locator(f'[data-hygiene-restocked][data-id="{item_id}"]').is_checked()
+    assert not page.locator(f'[data-hygiene-low][data-id="{item_id}"]').is_checked()
+
+    # A second low item updates the Today line after reload.
+    page.fill("#hygiene-replenish-name", "Razor blades")
+    page.click('[data-form="hygiene-replenish"] button[type="submit"]')
+    wait_text(page, "Razor blades")
+    page.reload(wait_until="domcontentloaded")
+    visible(page, "#view-today")
+    assert_text(page, "0 products on the shelf · 8 routine steps · 1 low or due · 1 restocked.")
+    print("      routine reword, add, reorder, remove and low/restocked flags survived reload")
+
+
+@scenario("Today hygiene card reflects the toolkit and opens it")
+def test_today_hygiene_entry(page, context, errors):
+    goto(page)
+    setup(page)
+    visible(page, "#view-today")
+    assert_text(page, "Hygiene tracker")
+    assert_text(page, "0 products on the shelf · 8 routine steps · 0 low or due · 0 restocked.")
+    order = page.evaluate(
+        """() => {
+            const cards = [...document.querySelectorAll('#today-content section.card')];
+            return {
+                diet: cards.findIndex(c => c.innerText.includes('Diet tracker')),
+                hair: cards.findIndex(c => c.innerText.includes('Hair tracker')),
+                training: cards.findIndex(c => c.innerText.includes('Training tracker')),
+                skincare: cards.findIndex(c => c.innerText.includes('Skincare tracker')),
+                hygiene: cards.findIndex(c => c.innerText.includes('Hygiene tracker')),
+            };
+        }"""
+    )
+    assert 0 <= order["diet"] < order["hair"] < order["training"] < order["skincare"] < order["hygiene"], (
+        f"tracker card order wrong: {order}"
+    )
+    shot(page, "25-today-hygiene-card-390.png")
+
+    open_hygiene(page)
+    assert page.locator("#hygiene-daily-text-daily-1").is_visible()
+    page.fill("#hygiene-product-name", "Nail clippers")
+    page.select_option("#hygiene-product-category", "nails")
+    page.click('[data-form="hygiene-product"] button[type="submit"]')
+    wait_text(page, "Nail clippers")
+    page.fill("#hygiene-replenish-name", "Shampoo")
+    page.click('[data-form="hygiene-replenish"] button[type="submit"]')
+    wait_text(page, "Shampoo")
+    page.click('.tab[data-view="today"]')
+    visible(page, "#view-today")
+    assert_text(page, "1 product on the shelf · 8 routine steps · 1 low or due · 0 restocked.")
+
+    page.reload(wait_until="domcontentloaded")
+    visible(page, "#view-today")
+    assert_text(page, "1 product on the shelf · 8 routine steps · 1 low or due · 0 restocked.")
+    print("      Today hygiene card mirrors the shelf and restock list and links into Plan")
+
+
 @scenario("Guide is honest, products are not fabricated, export/delete work")
 def test_guide_settings_products(page, context, errors):
     goto(page)
@@ -1812,6 +2020,9 @@ def main():
                 test_today_training_entry,
                 test_skincare_toolkit,
                 test_today_skincare_entry,
+                test_hygiene_shelf,
+                test_hygiene_routines_replenish,
+                test_today_hygiene_entry,
                 test_guide_settings_products,
                 test_cloud_mock,
                 test_cloud_restore_stale_local,
