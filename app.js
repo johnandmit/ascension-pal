@@ -5,6 +5,7 @@
 
   const KEY = 'ascensionPal.demo.v1';
   const HYGIENE_KEY = 'ascensionPal.hygiene.v1';
+  const FASHION_KEY = 'ascensionPal.fashion.v1';
   const DEMO_NOTE = 'Demo only. Sample data, browser-local, no accounts or model connected.';
   const CLOUD_CONFIGURED = (() => {
     const cfg = window.ASCENSION_SUPABASE || {};
@@ -130,6 +131,29 @@
     { id: 'weekly-4', text: 'Wash comb or brush' },
   ];
 
+  // Fashion toolkit. A wardrobe gallery, an outfit builder for different
+  // occasions and a saved-outfits collection. Every garment is user-entered;
+  // nothing is uploaded, searched or bought.
+  const FASHION_NAME_MAX = 60;
+  const FASHION_NOTE_MAX = 200;
+  const FASHION_COLOUR_MAX = 30;
+  const FASHION_CATEGORIES = [
+    { value: 'top', label: 'Top' },
+    { value: 'bottom', label: 'Bottom' },
+    { value: 'outerwear', label: 'Outerwear' },
+    { value: 'shoes', label: 'Shoes' },
+    { value: 'accessory', label: 'Accessory' },
+    { value: 'other', label: 'Other' },
+  ];
+  const FASHION_OCCASIONS = [
+    { value: 'everyday', label: 'Everyday' },
+    { value: 'work', label: 'Work' },
+    { value: 'smart', label: 'Smart casual' },
+    { value: 'formal', label: 'Formal' },
+    { value: 'active', label: 'Active' },
+    { value: 'other', label: 'Other' },
+  ];
+
   const PRIORITY_ACTIONS = {
     skin: { title: 'Gentle evening cleanse', why: 'A small skin routine is easier to repeat than a long one.' },
     hair: { title: 'Wash and condition twice a week', why: 'A simple wash routine keeps hair looking deliberate.' },
@@ -212,6 +236,7 @@
   let storageOk = probeStorage();
   let state = loadState();
   let hygiene = loadHygiene();
+  let fashion = loadFashion();
   let currentView = 'today';
   let setupConsent = false;
   let faceFailure = false;
@@ -336,6 +361,16 @@
   function saveHygiene() {
     if (!storageOk) return;
     try { localStorage.setItem(HYGIENE_KEY, JSON.stringify(hygiene)); }
+    catch (e) {
+      storageOk = false;
+      const warning = $('#storage-warning');
+      if (warning) warning.hidden = false;
+    }
+  }
+
+  function saveFashion() {
+    if (!storageOk) return;
+    try { localStorage.setItem(FASHION_KEY, JSON.stringify(fashion)); }
     catch (e) {
       storageOk = false;
       const warning = $('#storage-warning');
@@ -755,6 +790,12 @@
         <button class="btn btn-primary btn-block" data-action="open-hygiene" data-focus-key="today-hygiene" style="margin-top:16px">Open hygiene toolkit</button>
       </section>`);
 
+      parts.push(`<section class="card">
+        <h2>Fashion tracker</h2>
+        <p class="lede">${fashionStatusLine()}</p>
+        <button class="btn btn-primary btn-block" data-action="open-fashion" data-focus-key="today-fashion" style="margin-top:16px">Open fashion toolkit</button>
+      </section>`);
+
       if (isUnder18()) {
         parts.push(`<section class="card">
           <p class="meta">Under-18 mode</p>
@@ -1077,6 +1118,7 @@
       parts.push(trainingToolkitHTML());
       parts.push(skincareToolkitHTML());
       parts.push(hygieneToolkitHTML());
+      parts.push(fashionToolkitHTML());
       host.innerHTML = parts.join('') + '</div>';
       return;
     }
@@ -1126,6 +1168,7 @@
     parts.push(trainingToolkitHTML());
     parts.push(skincareToolkitHTML());
     parts.push(hygieneToolkitHTML());
+    parts.push(fashionToolkitHTML());
     host.innerHTML = parts.join('') + '</div>';
   }
 
@@ -2550,6 +2593,322 @@
     toast('Item removed from the restock list.');
   }
 
+  /* ---------- Fashion toolkit ---------- */
+
+  function clampFashionText(value, max) {
+    return String(value == null ? '' : value).slice(0, max);
+  }
+
+  function defaultFashion() {
+    return { version: 1, wardrobe: [], outfits: [] };
+  }
+
+  function normalizeFashionWardrobe(raw) {
+    if (!Array.isArray(raw)) return [];
+    return raw.filter((entry) => entry && typeof entry === 'object')
+      .map((entry, index) => ({
+        id: String(entry.id || `fashion-item-${index}`),
+        name: clampFashionText(entry.name, FASHION_NAME_MAX).trim(),
+        category: FASHION_CATEGORIES.some((c) => c.value === entry.category) ? entry.category : 'other',
+        colour: clampFashionText(entry.colour, FASHION_COLOUR_MAX).trim(),
+        note: clampFashionText(entry.note, FASHION_NOTE_MAX).trim(),
+        addedAt: typeof entry.addedAt === 'string' ? entry.addedAt : '',
+      }))
+      .filter((entry) => entry.name);
+  }
+
+  function normalizeFashionOutfits(raw, wardrobe) {
+    if (!Array.isArray(raw)) return [];
+    const known = new Set(wardrobe.map((item) => item.id));
+    return raw.filter((entry) => entry && typeof entry === 'object')
+      .map((entry, index) => ({
+        id: String(entry.id || `fashion-outfit-${index}`),
+        name: clampFashionText(entry.name, FASHION_NAME_MAX).trim(),
+        occasion: FASHION_OCCASIONS.some((o) => o.value === entry.occasion) ? entry.occasion : 'everyday',
+        itemIds: Array.isArray(entry.itemIds)
+          ? Array.from(new Set(entry.itemIds.map((id) => String(id)).filter((id) => known.has(id))))
+          : [],
+        createdAt: typeof entry.createdAt === 'string' ? entry.createdAt : '',
+      }))
+      .filter((entry) => entry.name);
+  }
+
+  function loadFashion() {
+    const base = defaultFashion();
+    if (!storageOk) return base;
+    try {
+      const raw = localStorage.getItem(FASHION_KEY);
+      if (!raw) return base;
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object') return base;
+      const wardrobe = normalizeFashionWardrobe(parsed.wardrobe);
+      return {
+        version: 1,
+        wardrobe,
+        outfits: normalizeFashionOutfits(parsed.outfits, wardrobe),
+      };
+    } catch (e) { return base; }
+  }
+
+  function fashionCategoryLabel(value) {
+    return (FASHION_CATEGORIES.find((c) => c.value === value) || {}).label || 'Other';
+  }
+
+  function fashionOccasionLabel(value) {
+    return (FASHION_OCCASIONS.find((o) => o.value === value) || {}).label || 'Everyday';
+  }
+
+  function fashionStatusLine() {
+    const items = fashion.wardrobe.length;
+    const outfits = fashion.outfits.length;
+    const occasions = new Set(fashion.outfits.map((outfit) => outfit.occasion)).size;
+    return `${items} wardrobe item${items === 1 ? '' : 's'} · ${outfits} saved outfit${outfits === 1 ? '' : 's'} · ${occasions} occasion${occasions === 1 ? '' : 's'} covered.`;
+  }
+
+  function fashionCategoryOption(category, selected) {
+    return `<option value="${esc(category.value)}"${category.value === selected ? ' selected' : ''}>${esc(category.label)}</option>`;
+  }
+
+  function fashionOccasionOption(occasion, selected) {
+    return `<option value="${esc(occasion.value)}"${occasion.value === selected ? ' selected' : ''}>${esc(occasion.label)}</option>`;
+  }
+
+  function fashionItemCard(item) {
+    const meta = [fashionCategoryLabel(item.category), item.colour].filter(Boolean).join(' · ');
+    return `<div class="item fashion-item" data-wardrobe-id="${esc(item.id)}">
+      <div class="item-body">
+        <p class="item-date">${esc(meta)}</p>
+        <p class="item-text"><strong>${esc(item.name)}</strong></p>
+        ${item.note ? `<p class="item-text">${esc(item.note)}</p>` : '<p class="item-text">No note added.</p>'}
+        <details class="skincare-product-edit">
+          <summary>Edit item</summary>
+          <form data-form="fashion-item-edit" data-id="${esc(item.id)}" novalidate style="margin-top:12px">
+            <label class="field" style="margin-top:0">
+              <span class="field-label">Item name</span>
+              <input id="fashion-edit-name-${esc(item.id)}" name="name" type="text" maxlength="${FASHION_NAME_MAX}" value="${esc(item.name)}" autocomplete="off">
+            </label>
+            <label class="field">
+              <span class="field-label">Category</span>
+              <select id="fashion-edit-category-${esc(item.id)}" name="category">${FASHION_CATEGORIES.map((c) => fashionCategoryOption(c, item.category)).join('')}</select>
+            </label>
+            <label class="field">
+              <span class="field-label">Colour (optional)</span>
+              <input id="fashion-edit-colour-${esc(item.id)}" name="colour" type="text" maxlength="${FASHION_COLOUR_MAX}" value="${esc(item.colour)}" placeholder="e.g. Navy" autocomplete="off">
+            </label>
+            <label class="field">
+              <span class="field-label">Notes (optional)</span>
+              <textarea id="fashion-edit-note-${esc(item.id)}" name="note" maxlength="${FASHION_NOTE_MAX}">${esc(item.note)}</textarea>
+            </label>
+            <p class="field-error" data-fashion-edit-error hidden>Add an item name before saving.</p>
+            <button class="btn btn-secondary btn-sm" type="submit" data-focus-key="fashion-edit-save-${esc(item.id)}" style="margin-top:12px">Save changes</button>
+          </form>
+        </details>
+      </div>
+      <button class="btn btn-text" type="button" data-action="fashion-item-remove" data-id="${esc(item.id)}" data-focus-key="fashion-item-${esc(item.id)}" aria-label="Delete ${esc(item.name)} from the wardrobe">Delete</button>
+    </div>`;
+  }
+
+  function fashionGalleryHTML() {
+    const total = fashion.wardrobe.length;
+    const groups = FASHION_CATEGORIES
+      .map((category) => ({ category, items: fashion.wardrobe.filter((item) => item.category === category.value) }))
+      .filter((group) => group.items.length);
+    return `<section class="card">
+        <div class="section-head"><h2>Wardrobe gallery</h2><span class="pill">${total} saved</span></div>
+        <p class="lede">Every piece you own, grouped by layer. Add what you actually wear, with the colour and note you would want while getting dressed. Nothing is uploaded, bought or linked here.</p>
+        <form data-form="fashion-item" novalidate style="margin-top:16px">
+          <label class="field" style="margin-top:0">
+            <span class="field-label">Item name</span>
+            <input id="fashion-item-name" name="name" type="text" maxlength="${FASHION_NAME_MAX}" placeholder="e.g. Navy overshirt" autocomplete="off">
+          </label>
+          <label class="field">
+            <span class="field-label">Category</span>
+            <select id="fashion-item-category" name="category">${FASHION_CATEGORIES.map((c) => fashionCategoryOption(c, 'top')).join('')}</select>
+          </label>
+          <label class="field">
+            <span class="field-label">Colour (optional)</span>
+            <input id="fashion-item-colour" name="colour" type="text" maxlength="${FASHION_COLOUR_MAX}" placeholder="e.g. Navy" autocomplete="off">
+          </label>
+          <label class="field">
+            <span class="field-label">Notes (optional)</span>
+            <textarea id="fashion-item-note" name="note" maxlength="${FASHION_NOTE_MAX}" placeholder="e.g. Fits well at the shoulders, needs hemming"></textarea>
+          </label>
+          <p class="field-error" id="fashion-item-error" hidden>Add an item name before saving.</p>
+          <button class="btn btn-primary btn-block" type="submit" data-focus-key="fashion-item-add" style="margin-top:16px">Save wardrobe item</button>
+        </form>
+        ${total
+          ? `<div class="fashion-gallery">${groups.map((group) => `<div class="fashion-group" data-category="${esc(group.category.value)}">
+              <div class="section-head"><h3>${esc(group.category.label)}</h3><span class="pill">${group.items.length}</span></div>
+              <div class="fashion-grid">${group.items.map((item) => fashionItemCard(item)).join('')}</div>
+            </div>`).join('')}</div>`
+          : '<p class="lede" style="margin-top:16px">No wardrobe items saved yet. One appears here only after you save it.</p>'}
+      </section>`;
+  }
+
+  function fashionPieceField(category) {
+    const items = fashion.wardrobe.filter((item) => item.category === category.value);
+    return `<label class="field" style="margin-top:0">
+      <span class="field-label">${esc(category.label)}</span>
+      <select id="fashion-piece-${esc(category.value)}" name="piece-${esc(category.value)}" data-fashion-piece="${esc(category.value)}">
+        <option value="">No ${esc(category.label.toLowerCase())}</option>
+        ${items.map((item) => `<option value="${esc(item.id)}">${esc(item.name)}</option>`).join('')}
+      </select>
+    </label>`;
+  }
+
+  function fashionBuilderHTML() {
+    const total = fashion.wardrobe.length;
+    return `<section class="card">
+        <div class="section-head"><h2>Outfit builder</h2><span class="pill">${FASHION_OCCASIONS.length} occasions</span></div>
+        <p class="lede">Name an outfit, pick the occasion, then choose one piece per layer from your wardrobe. The occasion is a label you choose; the app does not judge the dress code.</p>
+        ${total
+          ? `<form data-form="fashion-outfit" novalidate style="margin-top:16px">
+              <label class="field" style="margin-top:0">
+                <span class="field-label">Outfit name</span>
+                <input id="fashion-outfit-name" name="name" type="text" maxlength="${FASHION_NAME_MAX}" placeholder="e.g. Friday drinks" autocomplete="off">
+              </label>
+              <label class="field">
+                <span class="field-label">Occasion</span>
+                <select id="fashion-outfit-occasion" name="occasion">${FASHION_OCCASIONS.map((o) => fashionOccasionOption(o, 'everyday')).join('')}</select>
+              </label>
+              <div class="fashion-pieces">${FASHION_CATEGORIES.map((category) => fashionPieceField(category)).join('')}</div>
+              <p class="field-error" id="fashion-outfit-error" hidden>Add an outfit name and choose at least one piece.</p>
+              <button class="btn btn-primary btn-block" type="submit" data-focus-key="fashion-outfit-add" style="margin-top:16px">Save outfit</button>
+            </form>`
+          : '<p class="lede" style="margin-top:16px">No pieces to choose yet. Save a wardrobe item first, then build an outfit.</p>'}
+      </section>`;
+  }
+
+  function fashionOutfitCard(outfit) {
+    const byId = new Map(fashion.wardrobe.map((item) => [item.id, item]));
+    const pieces = outfit.itemIds.map((id) => byId.get(id)).filter(Boolean);
+    return `<article class="item fashion-outfit" data-outfit-id="${esc(outfit.id)}">
+      <div class="item-body">
+        <div class="section-head"><p class="item-date">${esc(fashionOccasionLabel(outfit.occasion))}</p><span class="pill">${pieces.length} piece${pieces.length === 1 ? '' : 's'}</span></div>
+        <p class="item-text"><strong>${esc(outfit.name)}</strong></p>
+        ${pieces.length
+          ? `<div class="badge-list">${pieces.map((piece) => `<span class="badge">${esc(fashionCategoryLabel(piece.category))}: ${esc(piece.name)}</span>`).join('')}</div>`
+          : '<p class="item-text">No pieces saved.</p>'}
+      </div>
+      <button class="btn btn-text" type="button" data-action="fashion-outfit-remove" data-id="${esc(outfit.id)}" data-focus-key="fashion-outfit-${esc(outfit.id)}" aria-label="Delete ${esc(outfit.name)} from saved outfits">Delete</button>
+    </article>`;
+  }
+
+  function fashionOutfitsHTML() {
+    const outfits = fashion.outfits;
+    return `<section class="card">
+        <div class="section-head"><h2>Saved outfits</h2><span class="pill">${outfits.length} saved</span></div>
+        <p class="lede">The collection you built for different occasions. Deleting a wardrobe item also removes it from any outfit that used it.</p>
+        ${outfits.length
+          ? `<div class="item-list">${outfits.map((outfit) => fashionOutfitCard(outfit)).join('')}</div>`
+          : '<p class="lede" style="margin-top:16px">No outfits saved yet. Build one above when you want a combination kept.</p>'}
+      </section>`;
+  }
+
+  function fashionToolkitHTML() {
+    return `<section id="fashion-toolkit" class="stack-lg">
+      <section class="card">
+        <p class="meta">Fashion toolkit</p>
+        <h2 style="margin-top:8px">Your wardrobe, outfits and occasions</h2>
+        <p class="lede">A wardrobe gallery, a builder that keeps outfits for different occasions, and a saved collection. This organises what you own; it does not shop, rate your body or recommend brands.</p>
+        <p class="field-help">Saved in this browser only. No uploads, no account, no network call and no prices.</p>
+      </section>
+      ${fashionGalleryHTML()}
+      ${fashionBuilderHTML()}
+      ${fashionOutfitsHTML()}
+    </section>`;
+  }
+
+  function saveFashionItem() {
+    const nameEl = $('#fashion-item-name');
+    const categoryEl = $('#fashion-item-category');
+    const colourEl = $('#fashion-item-colour');
+    const noteEl = $('#fashion-item-note');
+    const error = $('#fashion-item-error');
+    const name = nameEl ? clampFashionText(nameEl.value, FASHION_NAME_MAX).trim() : '';
+    if (!name) {
+      if (error) error.hidden = false;
+      if (nameEl) nameEl.focus();
+      return;
+    }
+    fashion.wardrobe.push({
+      id: uid('fashion-item'),
+      name,
+      category: categoryEl && FASHION_CATEGORIES.some((c) => c.value === categoryEl.value) ? categoryEl.value : 'other',
+      colour: colourEl ? clampFashionText(colourEl.value, FASHION_COLOUR_MAX).trim() : '',
+      note: noteEl ? clampFashionText(noteEl.value, FASHION_NOTE_MAX).trim() : '',
+      addedAt: new Date().toISOString(),
+    });
+    saveFashion();
+    renderCurrent();
+    toast('Wardrobe item saved.');
+  }
+
+  function updateFashionItem(form) {
+    const item = fashion.wardrobe.find((entry) => entry.id === form.dataset.id);
+    if (!item) return;
+    const nameField = form.elements.namedItem('name');
+    const categoryField = form.elements.namedItem('category');
+    const colourField = form.elements.namedItem('colour');
+    const noteField = form.elements.namedItem('note');
+    const name = nameField ? clampFashionText(nameField.value, FASHION_NAME_MAX).trim() : '';
+    const error = form.querySelector('[data-fashion-edit-error]');
+    if (!name) {
+      if (error) error.hidden = false;
+      if (nameField) nameField.focus();
+      return;
+    }
+    item.name = name;
+    item.category = categoryField && FASHION_CATEGORIES.some((c) => c.value === categoryField.value) ? categoryField.value : 'other';
+    item.colour = colourField ? clampFashionText(colourField.value, FASHION_COLOUR_MAX).trim() : '';
+    item.note = noteField ? clampFashionText(noteField.value, FASHION_NOTE_MAX).trim() : '';
+    saveFashion();
+    renderCurrent();
+    toast('Wardrobe item updated.');
+  }
+
+  function removeFashionItem(id) {
+    fashion.wardrobe = fashion.wardrobe.filter((entry) => entry.id !== id);
+    fashion.outfits.forEach((outfit) => {
+      outfit.itemIds = outfit.itemIds.filter((itemId) => itemId !== id);
+    });
+    saveFashion();
+    renderCurrent();
+    toast('Wardrobe item deleted.');
+  }
+
+  function saveFashionOutfit() {
+    const nameEl = $('#fashion-outfit-name');
+    const occasionEl = $('#fashion-outfit-occasion');
+    const error = $('#fashion-outfit-error');
+    const name = nameEl ? clampFashionText(nameEl.value, FASHION_NAME_MAX).trim() : '';
+    const itemIds = Array.from(new Set($$('[data-fashion-piece]')
+      .map((select) => select.value)
+      .filter(Boolean)));
+    if (!name || !itemIds.length) {
+      if (error) error.hidden = false;
+      if (nameEl && !name) nameEl.focus();
+      return;
+    }
+    fashion.outfits.push({
+      id: uid('fashion-outfit'),
+      name,
+      occasion: occasionEl && FASHION_OCCASIONS.some((o) => o.value === occasionEl.value) ? occasionEl.value : 'everyday',
+      itemIds,
+      createdAt: new Date().toISOString(),
+    });
+    saveFashion();
+    renderCurrent();
+    toast('Outfit saved.');
+  }
+
+  function removeFashionOutfit(id) {
+    fashion.outfits = fashion.outfits.filter((entry) => entry.id !== id);
+    saveFashion();
+    renderCurrent();
+    toast('Outfit deleted.');
+  }
+
   /* ---------- Products ---------- */
 
   function renderProducts() {
@@ -3005,9 +3364,11 @@
   function deleteAllData() {
     state = defaultState();
     hygiene = defaultHygiene();
+    fashion = defaultFashion();
     if (storageOk) {
       try { localStorage.removeItem(KEY); } catch (e) { /* no-op */ }
       try { localStorage.removeItem(HYGIENE_KEY); } catch (e) { /* no-op */ }
+      try { localStorage.removeItem(FASHION_KEY); } catch (e) { /* no-op */ }
     }
     confirmDelete = false;
     setupConsent = false;
@@ -3113,6 +3474,20 @@
           }
         }
       }
+      else if (action === 'open-fashion') {
+        showView('plan');
+        const section = document.getElementById('fashion-toolkit');
+        if (section) {
+          const strip = document.getElementById('demo-strip');
+          const offset = (strip ? strip.offsetHeight : 0) + 8;
+          window.scrollTo(0, Math.max(0, section.getBoundingClientRect().top + window.scrollY - offset));
+          const heading = section.querySelector('h2');
+          if (heading) {
+            heading.setAttribute('tabindex', '-1');
+            heading.focus({ preventScroll: true });
+          }
+        }
+      }
       else if (action === 'toggle-done') toggleDone(id);
       else if (action === 'plan-confirm') confirmPlan();
       else if (action === 'plan-discard') discardPlan();
@@ -3200,6 +3575,8 @@
       else if (action === 'hygiene-routine-down') moveHygieneRoutine(trigger.dataset.list, id, 1);
       else if (action === 'hygiene-routine-remove') removeHygieneRoutine(trigger.dataset.list, id);
       else if (action === 'hygiene-replenish-remove') removeHygieneReplenish(id);
+      else if (action === 'fashion-item-remove') removeFashionItem(id);
+      else if (action === 'fashion-outfit-remove') removeFashionOutfit(id);
     });
 
     $('#setup-back').addEventListener('click', setupBack);
@@ -3280,6 +3657,15 @@
       } else if (event.target.matches('[data-form="hygiene-replenish"]')) {
         event.preventDefault();
         addHygieneReplenish();
+      } else if (event.target.matches('[data-form="fashion-item"]')) {
+        event.preventDefault();
+        saveFashionItem();
+      } else if (event.target.matches('[data-form="fashion-item-edit"]')) {
+        event.preventDefault();
+        updateFashionItem(event.target);
+      } else if (event.target.matches('[data-form="fashion-outfit"]')) {
+        event.preventDefault();
+        saveFashionOutfit();
       }
     });
 
@@ -3341,6 +3727,9 @@
         renderCurrent();
       } else if (event.key === HYGIENE_KEY) {
         hygiene = loadHygiene();
+        renderCurrent();
+      } else if (event.key === FASHION_KEY) {
+        fashion = loadFashion();
         renderCurrent();
       }
     });

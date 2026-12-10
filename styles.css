@@ -853,6 +853,21 @@ details[open] > summary { margin-bottom: var(--s1); }
 .hygiene-replenish .section-head { margin-bottom: 0; }
 .hygiene-replenish .section-head .item-text { margin: 0; }
 
+/* Fashion toolkit */
+.fashion-gallery { display: flex; flex-direction: column; gap: var(--s4); margin-top: var(--s4); }
+.fashion-group + .fashion-group { margin-top: var(--s4); }
+.fashion-group .section-head { margin-bottom: 0; }
+.fashion-grid {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: var(--s2); margin-top: var(--s2);
+}
+.fashion-item { flex-direction: column; align-items: stretch; }
+.fashion-item .btn-text { align-self: flex-start; }
+.fashion-pieces { display: grid; gap: var(--s2); }
+@media (min-width: 520px) {
+  .fashion-pieces { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
 
 /* Tabs */
 .tabbar {

@@ -27,6 +27,7 @@ SHOTS = ROOT / "tests" / "screenshots"
 BASE = ""
 KEY = "ascensionPal.demo.v1"
 HYGIENE_KEY = "ascensionPal.hygiene.v1"
+FASHION_KEY = "ascensionPal.fashion.v1"
 RESULTS = []
 
 
@@ -165,6 +166,26 @@ def hygiene_stored(page):
 def open_hygiene(page):
     page.click('[data-action="open-hygiene"]')
     visible(page, "#hygiene-toolkit")
+
+
+def fashion_stored(page):
+    return page.evaluate(
+        f"() => {{ const raw = localStorage.getItem('{FASHION_KEY}'); return raw ? JSON.parse(raw) : null; }}"
+    )
+
+
+def open_fashion(page):
+    page.click('[data-action="open-fashion"]')
+    visible(page, "#fashion-toolkit")
+
+
+def add_fashion_item(page, name, category, colour="", note=""):
+    page.fill("#fashion-item-name", name)
+    page.select_option("#fashion-item-category", category)
+    page.fill("#fashion-item-colour", colour)
+    page.fill("#fashion-item-note", note)
+    page.click('[data-form="fashion-item"] button[type="submit"]')
+    wait_text(page, name)
 
 
 def app_today(page):
@@ -1654,6 +1675,193 @@ def test_today_hygiene_entry(page, context, errors):
     print("      Today hygiene card mirrors the shelf and restock list and links into Plan")
 
 
+@scenario("Fashion wardrobe gallery groups items by category and supports add, edit and delete")
+def test_fashion_wardrobe(page, context, errors):
+    goto(page)
+    setup(page)
+    page.click('.tab[data-view="plan"]')
+    visible(page, "#fashion-toolkit")
+    assert_text(page, "Your wardrobe, outfits and occasions")
+    assert_text(page, "No wardrobe items saved yet.")
+    assert page.locator(".fashion-group").count() == 0, "empty gallery must not invent categories"
+
+    # An empty name is refused; real items save into their categories.
+    page.click('[data-form="fashion-item"] button[type="submit"]')
+    page.wait_for_timeout(160)
+    assert page.locator("#fashion-item-error").is_visible(), "empty item name must be refused"
+    add_fashion_item(page, "Navy overshirt", "outerwear", "Navy", "Structured shoulders, fits well")
+    add_fashion_item(page, "White tee", "top", "White", "Mid-bicep sleeves")
+    add_fashion_item(page, "Black jeans", "bottom", "Black", "Slim, slight break")
+
+    wardrobe = fashion_stored(page)["wardrobe"]
+    assert len(wardrobe) == 3, wardrobe
+    assert next(i for i in wardrobe if i["name"] == "Navy overshirt")["category"] == "outerwear", wardrobe
+    assert next(i for i in wardrobe if i["name"] == "White tee")["colour"] == "White", wardrobe
+    groups = page.evaluate(
+        "() => [...document.querySelectorAll('.fashion-group')].map(g => g.dataset.category)"
+    )
+    assert groups == ["top", "bottom", "outerwear"], f"gallery grouping/order wrong: {groups}"
+    assert page.locator("#fashion-toolkit .pill", has_text="3 saved").count() == 1
+
+    # A wardrobe item can be reworded without leaving its category.
+    tee_id = next(i["id"] for i in wardrobe if i["name"] == "White tee")
+    card = page.locator(f'.fashion-item[data-wardrobe-id="{tee_id}"]')
+    card.locator("summary", has_text="Edit item").click()
+    card.locator('input[name="name"]').fill("Grey tee")
+    card.locator('input[name="colour"]').fill("Grey")
+    card.locator('textarea[name="note"]').fill("Mid-bicep sleeves, slightly faded")
+    card.locator('button[type="submit"]').click()
+    wait_text(page, "Grey tee")
+    edited = fashion_stored(page)["wardrobe"]
+    assert next(i for i in edited if i["id"] == tee_id)["name"] == "Grey tee", edited
+    assert next(i for i in edited if i["id"] == tee_id)["colour"] == "Grey", edited
+
+    # Deleting an item persists across a reload.
+    jeans_id = next(i["id"] for i in edited if i["name"] == "Black jeans")
+    page.click(f'[data-action="fashion-item-remove"][data-id="{jeans_id}"]')
+    page.wait_for_timeout(160)
+    assert len(fashion_stored(page)["wardrobe"]) == 2, fashion_stored(page)["wardrobe"]
+    page.reload(wait_until="domcontentloaded")
+    visible(page, "#view-today")
+    assert_text(page, "2 wardrobe items · 0 saved outfits · 0 occasions covered.")
+    open_fashion(page)
+    assert_text(page, "Navy overshirt")
+    assert_text(page, "Grey tee")
+    body = page.locator("body").inner_text()
+    assert "Black jeans" not in body, "deleted wardrobe item must not return after reload"
+    assert page.locator('[data-action="fashion-item-remove"]').count() == 2
+    shot(page, "26-fashion-wardrobe-390.png")
+    print("      wardrobe add, category gallery, edit and delete survived reload")
+
+
+@scenario("Fashion outfit builder saves occasion outfits and follows wardrobe deletions")
+def test_fashion_outfits(page, context, errors):
+    goto(page)
+    setup(page)
+    page.click('.tab[data-view="plan"]')
+    visible(page, "#fashion-toolkit")
+    assert_text(page, "No pieces to choose yet.")
+
+    add_fashion_item(page, "White tee", "top", "White")
+    add_fashion_item(page, "Black jeans", "bottom", "Black")
+    add_fashion_item(page, "White sneakers", "shoes", "White")
+    wardrobe = fashion_stored(page)["wardrobe"]
+    ids = {item["name"]: item["id"] for item in wardrobe}
+    visible(page, '[data-form="fashion-outfit"]')
+
+    # A nameless outfit with no pieces is refused.
+    page.click('[data-form="fashion-outfit"] button[type="submit"]')
+    page.wait_for_timeout(160)
+    assert page.locator("#fashion-outfit-error").is_visible(), "empty outfit must be refused"
+
+    # Build a smart-casual outfit from three wardrobe pieces.
+    page.fill("#fashion-outfit-name", "Friday drinks")
+    page.select_option("#fashion-outfit-occasion", "smart")
+    page.select_option("#fashion-piece-top", ids["White tee"])
+    page.select_option("#fashion-piece-bottom", ids["Black jeans"])
+    page.select_option("#fashion-piece-shoes", ids["White sneakers"])
+    page.click('[data-form="fashion-outfit"] button[type="submit"]')
+    wait_text(page, "Friday drinks")
+    outfits = fashion_stored(page)["outfits"]
+    assert len(outfits) == 1, outfits
+    assert outfits[0]["occasion"] == "smart", outfits
+    assert len(outfits[0]["itemIds"]) == 3, outfits
+    assert set(outfits[0]["itemIds"]) == {ids["White tee"], ids["Black jeans"], ids["White sneakers"]}, outfits
+
+    page.click('.tab[data-view="today"]')
+    visible(page, "#view-today")
+    assert_text(page, "3 wardrobe items · 1 saved outfit · 1 occasion covered.")
+    open_fashion(page)
+    assert_text(page, "Smart casual")
+    assert_text(page, "Top: White tee")
+    assert_text(page, "Shoes: White sneakers")
+
+    # A second outfit covers a different occasion.
+    page.fill("#fashion-outfit-name", "Home fit")
+    page.select_option("#fashion-outfit-occasion", "everyday")
+    page.select_option("#fashion-piece-top", ids["White tee"])
+    page.click('[data-form="fashion-outfit"] button[type="submit"]')
+    wait_text(page, "Home fit")
+    outfits = fashion_stored(page)["outfits"]
+    assert len(outfits) == 2, outfits
+    assert {o["occasion"] for o in outfits} == {"smart", "everyday"}, outfits
+
+    # Both outfits and the occasion count survive a reload.
+    page.reload(wait_until="domcontentloaded")
+    visible(page, "#view-today")
+    assert_text(page, "3 wardrobe items · 2 saved outfits · 2 occasions covered.")
+    open_fashion(page)
+    assert_text(page, "Friday drinks")
+    assert_text(page, "Home fit")
+
+    # Deleting a wardrobe piece removes it from saved outfits without deleting them.
+    friday_id = next(o["id"] for o in outfits if o["name"] == "Friday drinks")
+    home_id = next(o["id"] for o in outfits if o["name"] == "Home fit")
+    page.click(f'[data-action="fashion-item-remove"][data-id="{ids["White sneakers"]}"]')
+    page.wait_for_timeout(200)
+    outfits = fashion_stored(page)["outfits"]
+    friday = next(o for o in outfits if o["id"] == friday_id)
+    assert ids["White sneakers"] not in friday["itemIds"], friday
+    assert len(friday["itemIds"]) == 2, friday
+    assert page.locator(f'.fashion-outfit[data-outfit-id="{friday_id}"] .pill', has_text="2 pieces").count() == 1
+
+    # The saved collection persists after deleting one outfit.
+    page.click(f'[data-action="fashion-outfit-remove"][data-id="{home_id}"]')
+    page.wait_for_timeout(160)
+    page.reload(wait_until="domcontentloaded")
+    visible(page, "#view-today")
+    assert_text(page, "2 wardrobe items · 1 saved outfit · 1 occasion covered.")
+    open_fashion(page)
+    body = page.locator("body").inner_text()
+    assert "Home fit" not in body, "deleted outfit must not return after reload"
+    assert_text(page, "Friday drinks")
+    print("      outfit builder, occasion labels, saved collection and wardrobe cleanup survived reload")
+
+
+@scenario("Today fashion card reflects the toolkit and opens it")
+def test_today_fashion_entry(page, context, errors):
+    goto(page)
+    setup(page)
+    visible(page, "#view-today")
+    assert_text(page, "Fashion tracker")
+    assert_text(page, "0 wardrobe items · 0 saved outfits · 0 occasions covered.")
+    order = page.evaluate(
+        """() => {
+            const cards = [...document.querySelectorAll('#today-content section.card')];
+            return {
+                diet: cards.findIndex(c => c.innerText.includes('Diet tracker')),
+                hair: cards.findIndex(c => c.innerText.includes('Hair tracker')),
+                training: cards.findIndex(c => c.innerText.includes('Training tracker')),
+                skincare: cards.findIndex(c => c.innerText.includes('Skincare tracker')),
+                hygiene: cards.findIndex(c => c.innerText.includes('Hygiene tracker')),
+                fashion: cards.findIndex(c => c.innerText.includes('Fashion tracker')),
+            };
+        }"""
+    )
+    assert 0 <= order["diet"] < order["hair"] < order["training"] < order["skincare"] < order["hygiene"] < order["fashion"], (
+        f"tracker card order wrong: {order}"
+    )
+    shot(page, "27-today-fashion-card-390.png")
+
+    open_fashion(page)
+    assert page.locator("#fashion-item-name").is_visible()
+    add_fashion_item(page, "Beige chinos", "bottom", "Beige")
+    chinos_id = fashion_stored(page)["wardrobe"][0]["id"]
+    page.fill("#fashion-outfit-name", "Weekend")
+    page.select_option("#fashion-outfit-occasion", "everyday")
+    page.select_option("#fashion-piece-bottom", chinos_id)
+    page.click('[data-form="fashion-outfit"] button[type="submit"]')
+    wait_text(page, "Weekend")
+
+    page.click('.tab[data-view="today"]')
+    visible(page, "#view-today")
+    assert_text(page, "1 wardrobe item · 1 saved outfit · 1 occasion covered.")
+    page.reload(wait_until="domcontentloaded")
+    visible(page, "#view-today")
+    assert_text(page, "1 wardrobe item · 1 saved outfit · 1 occasion covered.")
+    print("      Today fashion card mirrors the wardrobe and saved outfits and links into Plan")
+
+
 @scenario("Guide is honest, products are not fabricated, export/delete work")
 def test_guide_settings_products(page, context, errors):
     goto(page)
@@ -2023,6 +2231,9 @@ def main():
                 test_hygiene_shelf,
                 test_hygiene_routines_replenish,
                 test_today_hygiene_entry,
+                test_fashion_wardrobe,
+                test_fashion_outfits,
+                test_today_fashion_entry,
                 test_guide_settings_products,
                 test_cloud_mock,
                 test_cloud_restore_stale_local,
