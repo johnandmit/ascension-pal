@@ -28,6 +28,7 @@ BASE = ""
 KEY = "ascensionPal.demo.v1"
 HYGIENE_KEY = "ascensionPal.hygiene.v1"
 FASHION_KEY = "ascensionPal.fashion.v1"
+PUBERTY_KEY = "ascensionPal.puberty.v1"
 RESULTS = []
 
 
@@ -186,6 +187,17 @@ def add_fashion_item(page, name, category, colour="", note=""):
     page.fill("#fashion-item-note", note)
     page.click('[data-form="fashion-item"] button[type="submit"]')
     wait_text(page, name)
+
+
+def puberty_stored(page):
+    return page.evaluate(
+        f"() => {{ const raw = localStorage.getItem('{PUBERTY_KEY}'); return raw ? JSON.parse(raw) : null; }}"
+    )
+
+
+def open_puberty(page):
+    page.click('[data-action="open-puberty"]')
+    visible(page, "#puberty-toolkit")
 
 
 def app_today(page):
@@ -1862,6 +1874,286 @@ def test_today_fashion_entry(page, context, errors):
     print("      Today fashion card mirrors the wardrobe and saved outfits and links into Plan")
 
 
+@scenario("Puberty glossary seeds plain-language terms and supports add, edit and delete")
+def test_puberty_glossary(page, context, errors):
+    goto(page)
+    setup(page)
+    visible(page, "#view-today")
+    assert_text(page, "12 glossary terms · 0 of 5 resources read · 0 open questions.")
+    open_puberty(page)
+    assert_text(page, "Your private education notebook")
+    assert_text(page, "does not give treatment")
+    assert_text(page, "The stage of life when the body matures")
+    assert page.locator(".puberty-term").count() == 12, page.locator(".puberty-term").count()
+
+    page.click('[data-form="puberty-term"] button[type="submit"]')
+    page.wait_for_timeout(160)
+    assert page.locator("#puberty-term-error").is_visible(), "empty glossary term must be refused"
+
+    page.fill("#puberty-term-name", "Growth plate")
+    page.fill("#puberty-term-definition", "An area of cartilage near the ends of long bones where growth in length happens.")
+    page.click('[data-form="puberty-term"] button[type="submit"]')
+    wait_text(page, "Growth plate")
+    terms = puberty_stored(page)["terms"]
+    assert len(terms) == 13, terms
+    added = next(term for term in terms if term["term"] == "Growth plate")
+    assert added["definition"].startswith("An area of cartilage"), added
+
+    card = page.locator(f'.puberty-term[data-term-id="{added["id"]}"]')
+    card.locator("summary", has_text="Edit term").click()
+    card.locator('input[name="term"]').fill("Growth plates")
+    card.locator('textarea[name="definition"]').fill("Cartilage regions at the ends of long bones where lengthwise growth happens.")
+    card.locator('button[type="submit"]').click()
+    wait_text(page, "Growth plates")
+    edited = next(term for term in puberty_stored(page)["terms"] if term["id"] == added["id"])
+    assert edited["term"] == "Growth plates", edited
+    assert edited["definition"].startswith("Cartilage regions"), edited
+
+    consent = next(term for term in puberty_stored(page)["terms"] if term["term"] == "Consent")
+    page.click(f'[data-action="puberty-term-remove"][data-id="{consent["id"]}"]')
+    page.wait_for_timeout(160)
+    page.reload(wait_until="domcontentloaded")
+    visible(page, "#view-today")
+    assert_text(page, "12 glossary terms · 0 of 5 resources read · 0 open questions.")
+    open_puberty(page)
+    assert_text(page, "Growth plates")
+    assert page.locator(f'[data-term-id="{consent["id"]}"]').count() == 0, "deleted glossary term must not return"
+    assert page.locator(".puberty-term").count() == 12
+    shot(page, "28-puberty-glossary-390.png")
+    print("      glossary add, edit and delete survived reload")
+
+
+@scenario("Puberty trusted-resource list validates links, tracks reading and persists")
+def test_puberty_resources(page, context, errors):
+    goto(page)
+    setup(page)
+    open_puberty(page)
+    assert_text(page, "Trusted-resource reading list")
+    initial_ids = page.eval_on_selector_all(
+        "#puberty-resources .puberty-resource",
+        "els => els.map(el => el.dataset.resourceId)",
+    )
+    assert len(initial_ids) == 5, initial_ids
+    links = page.eval_on_selector_all(
+        "#puberty-resources a[href]",
+        "els => els.map(a => ({href: a.href, target: a.target, rel: a.rel}))",
+    )
+    assert len(links) == 5, links
+    assert all(link["href"].startswith("https://") for link in links), links
+    assert all(link["target"] == "_blank" for link in links), links
+    assert all("noopener" in link["rel"] and "noreferrer" in link["rel"] for link in links), links
+    assert page.locator("#puberty-toolkit script, #puberty-toolkit iframe, #puberty-toolkit img").count() == 0
+
+    page.fill("#puberty-resource-title", "Bad link")
+    page.fill("#puberty-resource-publisher", "Example")
+    page.fill("#puberty-resource-url", "javascript:alert(1)")
+    page.click('[data-form="puberty-resource"] button[type="submit"]')
+    page.wait_for_timeout(160)
+    assert page.locator("#puberty-resource-error").is_visible(), "non-http link must be refused"
+    assert page.locator(".puberty-resource").count() == 5, "invalid resource must not be added"
+
+    page.fill("#puberty-resource-title", "Puberty advice")
+    page.fill("#puberty-resource-publisher", "Health Navigator NZ")
+    page.fill("#puberty-resource-url", "https://www.healthnavigator.org.nz/health-a-z/p/puberty/")
+    page.fill("#puberty-resource-note", "Local public health overview.")
+    page.click('[data-form="puberty-resource"] button[type="submit"]')
+    wait_text(page, "Puberty advice")
+    resources = puberty_stored(page)["resources"]
+    assert len(resources) == 6, resources
+    added = next(resource for resource in resources if resource["title"] == "Puberty advice")
+    assert added["url"].startswith("https://www.healthnavigator.org.nz/"), added
+    assert added["read"] is False, added
+
+    first_id = initial_ids[0]
+    page.check(f'[data-puberty-resource-read][data-id="{first_id}"]')
+    page.wait_for_timeout(200)
+    assert next(resource for resource in puberty_stored(page)["resources"] if resource["id"] == first_id)["read"] is True
+    assert_text(page, "1 of 6 read")
+
+    page.reload(wait_until="domcontentloaded")
+    visible(page, "#view-today")
+    assert_text(page, "12 glossary terms · 1 of 6 resources read · 0 open questions.")
+    open_puberty(page)
+    assert page.locator(f'[data-puberty-resource-read][data-id="{first_id}"]').is_checked(), "read mark must persist"
+    page.click(f'[data-action="puberty-resource-remove"][data-id="{added["id"]}"]')
+    page.wait_for_timeout(160)
+    assert len(puberty_stored(page)["resources"]) == 5, puberty_stored(page)["resources"]
+    page.reload(wait_until="domcontentloaded")
+    visible(page, "#view-today")
+    open_puberty(page)
+    body = page.locator("body").inner_text()
+    assert "Puberty advice" not in body, "deleted resource must not return after reload"
+    shot(page, "29-puberty-resources-390.png")
+    print("      resource validation, read mark and delete survived reload")
+
+
+@scenario("Puberty question notebook stores, edits, tracks status and persists")
+def test_puberty_questions(page, context, errors):
+    goto(page)
+    setup(page)
+    open_puberty(page)
+    assert_text(page, "Questions for a professional")
+    assert_text(page, "No questions saved yet.")
+    assert_text(page, "does not answer it")
+    assert page.locator(".puberty-question").count() == 0, "question notebook must start empty"
+
+    page.click('[data-form="puberty-question"] button[type="submit"]')
+    page.wait_for_timeout(160)
+    assert page.locator("#puberty-question-error").is_visible(), "empty question must be refused"
+
+    page.fill("#puberty-question-text", "What changes are typical at my age?")
+    page.select_option("#puberty-question-professional", "gp")
+    page.fill("#puberty-question-note", "I want to understand timing, not ask for treatment.")
+    page.click('[data-form="puberty-question"] button[type="submit"]')
+    wait_text(page, "What changes are typical at my age?")
+    questions = puberty_stored(page)["questions"]
+    assert len(questions) == 1, questions
+    question = questions[0]
+    assert question["professional"] == "gp", question
+    assert question["status"] == "open", question
+    assert question["note"] == "I want to understand timing, not ask for treatment.", question
+
+    page.select_option(f'[data-puberty-question-status][data-id="{question["id"]}"]', "asked")
+    page.wait_for_timeout(200)
+    assert puberty_stored(page)["questions"][0]["status"] == "asked", puberty_stored(page)["questions"]
+
+    card = page.locator(f'.puberty-question[data-question-id="{question["id"]}"]')
+    card.locator("summary", has_text="Edit question").click()
+    card.locator('textarea[name="text"]').fill("What changes are typical between 12 and 16?")
+    card.locator('select[name="professional"]').select_option("nurse")
+    card.locator('textarea[name="note"]').fill("I want to compare timing, not request treatment.")
+    card.locator('button[type="submit"]').click()
+    wait_text(page, "What changes are typical between 12 and 16?")
+    edited = puberty_stored(page)["questions"][0]
+    assert edited["text"].startswith("What changes are typical between"), edited
+    assert edited["professional"] == "nurse", edited
+    assert edited["status"] == "asked", edited
+
+    page.reload(wait_until="domcontentloaded")
+    visible(page, "#view-today")
+    assert_text(page, "12 glossary terms · 0 of 5 resources read · 0 open questions.")
+    open_puberty(page)
+    assert_text(page, "What changes are typical between 12 and 16?")
+    assert_text(page, "Nurse")
+    select = page.locator(f'[data-puberty-question-status][data-id="{question["id"]}"]')
+    assert select.input_value() == "asked", select.input_value()
+
+    select.select_option("answered")
+    page.wait_for_timeout(200)
+    page.reload(wait_until="domcontentloaded")
+    visible(page, "#view-today")
+    open_puberty(page)
+    assert page.locator(f'[data-puberty-question-status][data-id="{question["id"]}"]').input_value() == "answered"
+    page.click(f'[data-action="puberty-question-remove"][data-id="{question["id"]}"]')
+    page.wait_for_timeout(160)
+    page.reload(wait_until="domcontentloaded")
+    visible(page, "#view-today")
+    open_puberty(page)
+    assert_text(page, "No questions saved yet.")
+    assert page.locator(".puberty-question").count() == 0, "deleted question must not return"
+    shot(page, "30-puberty-questions-390.png")
+    print("      question add, edit, status changes and delete survived reload")
+
+
+@scenario("Puberty notebook is browser-local, exported and removed with all data")
+def test_puberty_privacy_export_delete(page, context, errors):
+    goto(page)
+    setup(page)
+    open_puberty(page)
+    assert_text(page, "Saved in this browser only")
+    assert_text(page, "nothing is sent anywhere")
+
+    page.fill("#puberty-term-name", "Puberty block")
+    page.fill("#puberty-term-definition", "A private note about timing.")
+    page.click('[data-form="puberty-term"] button[type="submit"]')
+    wait_text(page, "Puberty block")
+    page.fill("#puberty-question-text", "Is my timing within the usual range?")
+    page.click('[data-form="puberty-question"] button[type="submit"]')
+    wait_text(page, "Is my timing within the usual range?")
+    page.fill("#puberty-resource-title", "Private source")
+    page.fill("#puberty-resource-url", "https://example.org/puberty")
+    page.click('[data-form="puberty-resource"] button[type="submit"]')
+    wait_text(page, "Private source")
+
+    stored = puberty_stored(page)
+    assert len(stored["terms"]) == 13, stored["terms"]
+    assert len(stored["questions"]) == 1, stored["questions"]
+    assert len(stored["resources"]) == 6, stored["resources"]
+    assert page.locator("#puberty-toolkit script, #puberty-toolkit iframe, #puberty-toolkit img").count() == 0
+
+    page.click("#settings-btn")
+    visible(page, "#view-settings")
+    with page.expect_download() as download_info:
+        page.click('[data-action="export-all"]')
+    download = download_info.value
+    tmp = SHOTS / "exported-puberty.json"
+    download.save_as(str(tmp))
+    exported = json.loads(tmp.read_text(encoding="utf-8"))["puberty"]
+    assert exported["terms"][-1]["term"] == "Puberty block", exported["terms"][-1]
+    assert exported["questions"][0]["text"] == "Is my timing within the usual range?", exported["questions"]
+    assert exported["resources"][-1]["title"] == "Private source", exported["resources"][-1]
+
+    page.click('[data-action="delete-all"]')
+    visible(page, '[data-action="delete-all-confirm"]')
+    page.click('[data-action="delete-all-confirm"]')
+    visible(page, "#view-today")
+    assert_text(page, "Setup unfinished")
+    assert page.evaluate(f"localStorage.getItem('{PUBERTY_KEY}')") is None, "delete-all must remove the puberty key"
+    page.click('.tab[data-view="plan"]')
+    visible(page, "#puberty-toolkit")
+    assert page.locator(".puberty-term").count() == 12
+    assert page.locator(".puberty-resource").count() == 5
+    assert page.locator(".puberty-question").count() == 0
+    assert_text(page, "No questions saved yet.")
+    page.reload(wait_until="domcontentloaded")
+    visible(page, "#view-setup")
+    assert_text(page, "How old are you?")
+    page.click('.tab[data-view="plan"]')
+    visible(page, "#puberty-toolkit")
+    assert page.locator(".puberty-term").count() == 12
+    print("      notebook exported with all data and delete-all removed its storage key")
+
+
+@scenario("Today puberty card reflects the notebook and opens it")
+def test_today_puberty_entry(page, context, errors):
+    goto(page)
+    setup(page)
+    visible(page, "#view-today")
+    assert_text(page, "Puberty notebook")
+    assert_text(page, "12 glossary terms · 0 of 5 resources read · 0 open questions.")
+    order = page.evaluate(
+        """() => {
+            const cards = [...document.querySelectorAll('#today-content section.card')];
+            return {
+                diet: cards.findIndex(c => c.innerText.includes('Diet tracker')),
+                hair: cards.findIndex(c => c.innerText.includes('Hair tracker')),
+                training: cards.findIndex(c => c.innerText.includes('Training tracker')),
+                skincare: cards.findIndex(c => c.innerText.includes('Skincare tracker')),
+                hygiene: cards.findIndex(c => c.innerText.includes('Hygiene tracker')),
+                fashion: cards.findIndex(c => c.innerText.includes('Fashion tracker')),
+                puberty: cards.findIndex(c => c.innerText.includes('Puberty notebook')),
+            };
+        }"""
+    )
+    assert 0 <= order["diet"] < order["hair"] < order["training"] < order["skincare"] < order["hygiene"] < order["fashion"] < order["puberty"], (
+        f"tracker card order wrong: {order}"
+    )
+    shot(page, "31-today-puberty-card-390.png")
+
+    open_puberty(page)
+    assert page.locator("#puberty-term-name").is_visible()
+    page.fill("#puberty-question-text", "How do I know what is typical?")
+    page.click('[data-form="puberty-question"] button[type="submit"]')
+    wait_text(page, "How do I know what is typical?")
+    page.click('.tab[data-view="today"]')
+    visible(page, "#view-today")
+    assert_text(page, "12 glossary terms · 0 of 5 resources read · 1 open question.")
+    page.reload(wait_until="domcontentloaded")
+    visible(page, "#view-today")
+    assert_text(page, "12 glossary terms · 0 of 5 resources read · 1 open question.")
+    print("      Today puberty card mirrors the notebook and links into Plan")
+
+
 @scenario("Guide is honest, products are not fabricated, export/delete work")
 def test_guide_settings_products(page, context, errors):
     goto(page)
@@ -2162,15 +2454,23 @@ def test_static(page, context, errors):
         for token in ("fetch(", "XMLHttpRequest", "WebSocket(", "navigator.sendBeacon", "FormData"):
             assert token not in files[label], f"network or upload token in {label}: {token}"
 
-    # Only the supabase-js CDN and a configured Supabase origin may appear over http(s).
+    # Only the supabase-js CDN, a configured Supabase origin and the curated
+    # puberty reading-list links may appear over http(s). The reading-list links
+    # are navigational only; the network-token checks above still forbid any call.
     configured = re.search(r'url:\s*["\']([^"\']*)["\']', config_text)
     configured_url = (configured.group(1) if configured else "").strip().rstrip("/")
     allowed_urls = {"https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"}
+    starter_block = app_text.split("const PUBERTY_STARTER_RESOURCES = [", 1)[1].split("];", 1)[0]
+    allowed_app_urls = set(re.findall(r"url:\s*['\"]([^'\"]+)['\"]", starter_block))
+    assert len(allowed_app_urls) == 5, f"expected 5 curated puberty resource URLs, found {allowed_app_urls}"
+    assert all(url.startswith("https://") for url in allowed_app_urls), allowed_app_urls
     if configured_url:
         allowed_urls.add(configured_url)
     for label, text in files.items():
         for url in re.findall(r"https?://[^\s\"'<>()]+", text):
             cleaned = url.rstrip(".,;:")
+            if label == "app.js" and cleaned in allowed_app_urls:
+                continue
             assert cleaned in allowed_urls, f"external URL token in {label}: {cleaned}"
 
     # No uploads, analytics beacons, tracking pixels or third-party embeds.
@@ -2234,6 +2534,11 @@ def main():
                 test_fashion_wardrobe,
                 test_fashion_outfits,
                 test_today_fashion_entry,
+                test_puberty_glossary,
+                test_puberty_resources,
+                test_puberty_questions,
+                test_puberty_privacy_export_delete,
+                test_today_puberty_entry,
                 test_guide_settings_products,
                 test_cloud_mock,
                 test_cloud_restore_stale_local,

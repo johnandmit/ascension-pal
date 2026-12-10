@@ -6,6 +6,7 @@
   const KEY = 'ascensionPal.demo.v1';
   const HYGIENE_KEY = 'ascensionPal.hygiene.v1';
   const FASHION_KEY = 'ascensionPal.fashion.v1';
+  const PUBERTY_KEY = 'ascensionPal.puberty.v1';
   const DEMO_NOTE = 'Demo only. Sample data, browser-local, no accounts or model connected.';
   const CLOUD_CONFIGURED = (() => {
     const cfg = window.ASCENSION_SUPABASE || {};
@@ -154,6 +155,51 @@
     { value: 'other', label: 'Other' },
   ];
 
+  // Puberty notebook. A general-education glossary, a vetted reading list and
+  // a private questions list. No treatment advice, prescriptions or hormone
+  // guidance is generated or stored here.
+  const PUBERTY_TERM_MAX = 60;
+  const PUBERTY_DEFINITION_MAX = 320;
+  const PUBERTY_RESOURCE_TITLE_MAX = 100;
+  const PUBERTY_RESOURCE_PUBLISHER_MAX = 80;
+  const PUBERTY_RESOURCE_URL_MAX = 500;
+  const PUBERTY_RESOURCE_NOTE_MAX = 200;
+  const PUBERTY_QUESTION_MAX = 240;
+  const PUBERTY_NOTE_MAX = 300;
+  const PUBERTY_PROFESSIONALS = [
+    { value: 'gp', label: 'GP or doctor' },
+    { value: 'pharmacist', label: 'Pharmacist' },
+    { value: 'nurse', label: 'Nurse' },
+    { value: 'counsellor', label: 'Counsellor or therapist' },
+    { value: 'other', label: 'Other trusted professional' },
+  ];
+  const PUBERTY_QUESTION_STATUSES = [
+    { value: 'open', label: 'Open' },
+    { value: 'asked', label: 'Asked' },
+    { value: 'answered', label: 'Answered' },
+  ];
+  const PUBERTY_STARTER_TERMS = [
+    { id: 'puberty-term-puberty', term: 'Puberty', definition: 'The stage of life when the body matures from a child to an adult. It usually takes several years and follows its own timing.' },
+    { id: 'puberty-term-hormone', term: 'Hormone', definition: 'A chemical messenger the body makes. During puberty, changing hormone levels signal growth and other body changes.' },
+    { id: 'puberty-term-growth-spurt', term: 'Growth spurt', definition: 'A period of faster height growth. It often happens early in puberty, and its timing varies widely.' },
+    { id: 'puberty-term-body-hair', term: 'Body hair', definition: 'Hair that becomes thicker or appears in new places during puberty, such as under the arms, on the legs or on the face.' },
+    { id: 'puberty-term-voice-change', term: 'Voice change', definition: 'The voice box grows and the voice becomes deeper. It can sound unsteady while the change is happening.' },
+    { id: 'puberty-term-acne', term: 'Acne', definition: 'Blocked pores that can become red or inflamed. It is common during puberty; a GP or pharmacist can discuss persistent or painful acne.' },
+    { id: 'puberty-term-body-odour', term: 'Body odour', definition: 'A change in how sweat smells, caused by more active sweat glands during puberty.' },
+    { id: 'puberty-term-nocturnal-emission', term: 'Nocturnal emission', definition: 'Ejaculation during sleep, sometimes called a wet dream. It can happen during puberty and is not a sign of a problem.' },
+    { id: 'puberty-term-menstruation', term: 'Menstruation', definition: 'The monthly shedding of the lining of the uterus. It usually begins during puberty and varies between people.' },
+    { id: 'puberty-term-mood-changes', term: 'Mood changes', definition: 'Shifts in emotion that can feel stronger during puberty. Ongoing low mood or anxiety is worth discussing with a trusted adult or health professional.' },
+    { id: 'puberty-term-consent', term: 'Consent', definition: 'Agreeing to something freely, without pressure, and knowing you can change your mind. It applies to relationships and to sharing private information.' },
+    { id: 'puberty-term-privacy', term: 'Privacy', definition: 'Control over who can see your information, questions and body. You choose what to share and when.' },
+  ];
+  const PUBERTY_STARTER_RESOURCES = [
+    { id: 'puberty-resource-nhs', title: 'Puberty', publisher: 'NHS', url: 'https://www.nhs.uk/conditions/puberty/', note: 'Public health overview of stages, signs and when to ask for help.', read: false },
+    { id: 'puberty-resource-kidshealth', title: 'Puberty', publisher: 'Nemours KidsHealth', url: 'https://kidshealth.org/en/teens/puberty.html', note: 'Teen-friendly explanations of body changes and emotional shifts.', read: false },
+    { id: 'puberty-resource-medlineplus', title: 'Puberty', publisher: 'MedlinePlus', url: 'https://medlineplus.gov/puberty.html', note: 'US National Library of Medicine overview with reliable further reading.', read: false },
+    { id: 'puberty-resource-healthnavigator', title: 'Puberty', publisher: 'Health Navigator NZ', url: 'https://www.healthnavigator.org.nz/health-a-z/p/puberty/', note: 'New Zealand health information written for local readers.', read: false },
+    { id: 'puberty-resource-who', title: 'Adolescent health', publisher: 'World Health Organization', url: 'https://www.who.int/health-topics/adolescent-health', note: 'Global public-health overview of adolescent development and wellbeing.', read: false },
+  ];
+
   const PRIORITY_ACTIONS = {
     skin: { title: 'Gentle evening cleanse', why: 'A small skin routine is easier to repeat than a long one.' },
     hair: { title: 'Wash and condition twice a week', why: 'A simple wash routine keeps hair looking deliberate.' },
@@ -237,6 +283,7 @@
   let state = loadState();
   let hygiene = loadHygiene();
   let fashion = loadFashion();
+  let puberty = loadPuberty();
   let currentView = 'today';
   let setupConsent = false;
   let faceFailure = false;
@@ -371,6 +418,16 @@
   function saveFashion() {
     if (!storageOk) return;
     try { localStorage.setItem(FASHION_KEY, JSON.stringify(fashion)); }
+    catch (e) {
+      storageOk = false;
+      const warning = $('#storage-warning');
+      if (warning) warning.hidden = false;
+    }
+  }
+
+  function savePuberty() {
+    if (!storageOk) return;
+    try { localStorage.setItem(PUBERTY_KEY, JSON.stringify(puberty)); }
     catch (e) {
       storageOk = false;
       const warning = $('#storage-warning');
@@ -796,6 +853,12 @@
         <button class="btn btn-primary btn-block" data-action="open-fashion" data-focus-key="today-fashion" style="margin-top:16px">Open fashion toolkit</button>
       </section>`);
 
+      parts.push(`<section class="card">
+        <h2>Puberty notebook</h2>
+        <p class="lede">${pubertyStatusLine()}</p>
+        <button class="btn btn-primary btn-block" data-action="open-puberty" data-focus-key="today-puberty" style="margin-top:16px">Open puberty notebook</button>
+      </section>`);
+
       if (isUnder18()) {
         parts.push(`<section class="card">
           <p class="meta">Under-18 mode</p>
@@ -1119,6 +1182,7 @@
       parts.push(skincareToolkitHTML());
       parts.push(hygieneToolkitHTML());
       parts.push(fashionToolkitHTML());
+      parts.push(pubertyToolkitHTML());
       host.innerHTML = parts.join('') + '</div>';
       return;
     }
@@ -1169,6 +1233,7 @@
     parts.push(skincareToolkitHTML());
     parts.push(hygieneToolkitHTML());
     parts.push(fashionToolkitHTML());
+    parts.push(pubertyToolkitHTML());
     host.innerHTML = parts.join('') + '</div>';
   }
 
@@ -2909,6 +2974,430 @@
     toast('Outfit deleted.');
   }
 
+  /* ---------- Puberty notebook ---------- */
+
+  function clampPubertyText(value, max) {
+    return String(value == null ? '' : value).slice(0, max);
+  }
+
+  function defaultPuberty() {
+    return {
+      version: 1,
+      terms: PUBERTY_STARTER_TERMS.map((entry) => ({ ...entry })),
+      resources: PUBERTY_STARTER_RESOURCES.map((entry) => ({ ...entry })),
+      questions: [],
+    };
+  }
+
+  function normalizePubertyTerms(raw) {
+    if (!Array.isArray(raw)) return defaultPuberty().terms;
+    return raw.filter((entry) => entry && typeof entry === 'object')
+      .map((entry, index) => ({
+        id: String(entry.id || `puberty-term-${index}`),
+        term: clampPubertyText(entry.term, PUBERTY_TERM_MAX).trim(),
+        definition: clampPubertyText(entry.definition, PUBERTY_DEFINITION_MAX).trim(),
+      }))
+      .filter((entry) => entry.term && entry.definition);
+  }
+
+  function normalizePubertyUrl(raw) {
+    const value = clampPubertyText(raw, PUBERTY_RESOURCE_URL_MAX).trim();
+    try {
+      const url = new URL(value);
+      return url.protocol === 'http:' || url.protocol === 'https:' ? url.href : '';
+    } catch (e) { return ''; }
+  }
+
+  function normalizePubertyResources(raw) {
+    if (!Array.isArray(raw)) return defaultPuberty().resources;
+    return raw.filter((entry) => entry && typeof entry === 'object')
+      .map((entry, index) => ({
+        id: String(entry.id || `puberty-resource-${index}`),
+        title: clampPubertyText(entry.title, PUBERTY_RESOURCE_TITLE_MAX).trim(),
+        publisher: clampPubertyText(entry.publisher, PUBERTY_RESOURCE_PUBLISHER_MAX).trim(),
+        url: normalizePubertyUrl(entry.url),
+        note: clampPubertyText(entry.note, PUBERTY_RESOURCE_NOTE_MAX).trim(),
+        read: entry.read === true,
+      }))
+      .filter((entry) => entry.title && entry.url);
+  }
+
+  function normalizePubertyQuestions(raw) {
+    if (!Array.isArray(raw)) return [];
+    return raw.filter((entry) => entry && typeof entry === 'object')
+      .map((entry, index) => ({
+        id: String(entry.id || `puberty-question-${index}`),
+        text: clampPubertyText(entry.text, PUBERTY_QUESTION_MAX).trim(),
+        professional: PUBERTY_PROFESSIONALS.some((p) => p.value === entry.professional) ? entry.professional : 'gp',
+        note: clampPubertyText(entry.note, PUBERTY_NOTE_MAX).trim(),
+        status: PUBERTY_QUESTION_STATUSES.some((s) => s.value === entry.status) ? entry.status : 'open',
+        createdAt: typeof entry.createdAt === 'string' ? entry.createdAt : '',
+      }))
+      .filter((entry) => entry.text);
+  }
+
+  function loadPuberty() {
+    const base = defaultPuberty();
+    if (!storageOk) return base;
+    try {
+      const raw = localStorage.getItem(PUBERTY_KEY);
+      if (!raw) return base;
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object') return base;
+      return {
+        version: 1,
+        terms: normalizePubertyTerms(parsed.terms),
+        resources: normalizePubertyResources(parsed.resources),
+        questions: normalizePubertyQuestions(parsed.questions),
+      };
+    } catch (e) { return base; }
+  }
+
+  function pubertyProfessionalLabel(value) {
+    return (PUBERTY_PROFESSIONALS.find((p) => p.value === value) || {}).label || 'GP or doctor';
+  }
+
+  function pubertyStatusLabel(value) {
+    return (PUBERTY_QUESTION_STATUSES.find((s) => s.value === value) || {}).label || 'Open';
+  }
+
+  function pubertyStatusLine() {
+    const terms = puberty.terms.length;
+    const resources = puberty.resources.length;
+    const read = puberty.resources.filter((entry) => entry.read).length;
+    const open = puberty.questions.filter((entry) => entry.status === 'open').length;
+    return `${terms} glossary term${terms === 1 ? '' : 's'} · ${read} of ${resources} resource${resources === 1 ? '' : 's'} read · ${open} open question${open === 1 ? '' : 's'}.`;
+  }
+
+  function pubertyGlossaryCard(term) {
+    return `<article class="item puberty-term" data-term-id="${esc(term.id)}">
+      <div class="item-body">
+        <p class="item-text"><strong>${esc(term.term)}</strong></p>
+        <p class="item-text puberty-definition">${esc(term.definition)}</p>
+        <details class="skincare-product-edit">
+          <summary>Edit term</summary>
+          <form data-form="puberty-term-edit" data-id="${esc(term.id)}" novalidate style="margin-top:12px">
+            <label class="field" style="margin-top:0">
+              <span class="field-label">Term</span>
+              <input id="puberty-edit-term-${esc(term.id)}" name="term" type="text" maxlength="${PUBERTY_TERM_MAX}" value="${esc(term.term)}" autocomplete="off">
+            </label>
+            <label class="field">
+              <span class="field-label">Definition</span>
+              <textarea id="puberty-edit-definition-${esc(term.id)}" name="definition" maxlength="${PUBERTY_DEFINITION_MAX}">${esc(term.definition)}</textarea>
+            </label>
+            <p class="field-error" data-puberty-edit-error hidden>Add both a term and a definition.</p>
+            <button class="btn btn-secondary btn-sm" type="submit" data-focus-key="puberty-edit-save-${esc(term.id)}" style="margin-top:12px">Save term</button>
+          </form>
+        </details>
+      </div>
+      <button class="btn btn-text" type="button" data-action="puberty-term-remove" data-id="${esc(term.id)}" data-focus-key="puberty-term-${esc(term.id)}" aria-label="Delete glossary term ${esc(term.term)}">Delete</button>
+    </article>`;
+  }
+
+  function pubertyGlossaryHTML() {
+    const terms = puberty.terms;
+    return `<section class="card" id="puberty-glossary">
+        <div class="section-head"><h2>Glossary</h2><span class="pill">${terms.length} term${terms.length === 1 ? '' : 's'}</span></div>
+        <p class="lede">Starter terms in plain language. Replace or extend them with the terms your class covers; this is general education, not a class transcript or medical advice.</p>
+        <form data-form="puberty-term" novalidate style="margin-top:16px">
+          <label class="field" style="margin-top:0">
+            <span class="field-label">Term</span>
+            <input id="puberty-term-name" name="term" type="text" maxlength="${PUBERTY_TERM_MAX}" placeholder="e.g. Growth spurt" autocomplete="off">
+          </label>
+          <label class="field">
+            <span class="field-label">Plain-language definition</span>
+            <textarea id="puberty-term-definition" name="definition" maxlength="${PUBERTY_DEFINITION_MAX}" placeholder="Explain the term in your own words; no treatment advice."></textarea>
+          </label>
+          <p class="field-error" id="puberty-term-error" hidden>Add both a term and a definition.</p>
+          <button class="btn btn-primary btn-block" type="submit" data-focus-key="puberty-term-add" style="margin-top:16px">Add glossary term</button>
+        </form>
+        ${terms.length
+          ? `<div class="item-list">${terms.map((term) => pubertyGlossaryCard(term)).join('')}</div>`
+          : '<p class="lede" style="margin-top:16px">No glossary terms saved. Add your first term above.</p>'}
+      </section>`;
+  }
+
+  function pubertyResourceCard(resource) {
+    return `<article class="item puberty-resource" data-resource-id="${esc(resource.id)}">
+      <div class="item-body">
+        <div class="section-head"><p class="item-date">${esc(resource.publisher || 'Publisher not set')}</p><span class="pill${resource.read ? ' pill-ok' : ''}">${resource.read ? 'Read' : 'Unread'}</span></div>
+        <p class="item-text"><a href="${esc(resource.url)}" target="_blank" rel="noopener noreferrer">${esc(resource.title)}</a></p>
+        ${resource.note ? `<p class="item-text">${esc(resource.note)}</p>` : ''}
+        <label class="check-row" style="margin-top:8px">
+          <input type="checkbox" data-puberty-resource-read data-id="${esc(resource.id)}"${resource.read ? ' checked' : ''}>
+          <span>Mark as read</span>
+        </label>
+      </div>
+      <button class="btn btn-text" type="button" data-action="puberty-resource-remove" data-id="${esc(resource.id)}" data-focus-key="puberty-resource-${esc(resource.id)}" aria-label="Delete resource ${esc(resource.title)}">Delete</button>
+    </article>`;
+  }
+
+  function pubertyResourcesHTML() {
+    const resources = puberty.resources;
+    const read = resources.filter((entry) => entry.read).length;
+    return `<section class="card" id="puberty-resources">
+        <div class="section-head"><h2>Trusted-resource reading list</h2><span class="pill">${read} of ${resources.length} read</span></div>
+        <p class="lede">Starter links from public health services and medical libraries. Each opens in a new tab; this app does not load or track external pages.</p>
+        <form data-form="puberty-resource" novalidate style="margin-top:16px">
+          <label class="field" style="margin-top:0">
+            <span class="field-label">Resource title</span>
+            <input id="puberty-resource-title" name="title" type="text" maxlength="${PUBERTY_RESOURCE_TITLE_MAX}" placeholder="e.g. Puberty guide" autocomplete="off">
+          </label>
+          <label class="field">
+            <span class="field-label">Publisher</span>
+            <input id="puberty-resource-publisher" name="publisher" type="text" maxlength="${PUBERTY_RESOURCE_PUBLISHER_MAX}" placeholder="e.g. Health Navigator NZ" autocomplete="off">
+          </label>
+          <label class="field">
+            <span class="field-label">Full web address</span>
+            <input id="puberty-resource-url" name="url" type="url" maxlength="${PUBERTY_RESOURCE_URL_MAX}" placeholder="https://" autocomplete="off" spellcheck="false">
+          </label>
+          <label class="field">
+            <span class="field-label">Why it is useful (optional)</span>
+            <textarea id="puberty-resource-note" name="note" maxlength="${PUBERTY_RESOURCE_NOTE_MAX}" placeholder="e.g. Plain-language overview from a public health service"></textarea>
+          </label>
+          <p class="field-error" id="puberty-resource-error" hidden>Add a title and a full http:// or https:// address.</p>
+          <button class="btn btn-primary btn-block" type="submit" data-focus-key="puberty-resource-add" style="margin-top:16px">Add trusted resource</button>
+        </form>
+        ${resources.length
+          ? `<div class="item-list">${resources.map((resource) => pubertyResourceCard(resource)).join('')}</div>`
+          : '<p class="lede" style="margin-top:16px">No resources saved. Add a trusted source above.</p>'}
+      </section>`;
+  }
+
+  function pubertyQuestionCard(question) {
+    const pillClass = question.status === 'answered' ? ' pill-ok' : (question.status === 'asked' ? ' pill-warn' : '');
+    return `<article class="item puberty-question" data-question-id="${esc(question.id)}">
+      <div class="item-body">
+        <div class="section-head"><p class="item-date">${esc(pubertyProfessionalLabel(question.professional))}</p><span class="pill${pillClass}">${esc(pubertyStatusLabel(question.status))}</span></div>
+        <p class="item-text"><strong>${esc(question.text)}</strong></p>
+        ${question.note ? `<p class="item-text">${esc(question.note)}</p>` : ''}
+        <label class="field" style="margin-top:12px">
+          <span class="field-label">Status</span>
+          <select data-puberty-question-status data-id="${esc(question.id)}">
+            ${PUBERTY_QUESTION_STATUSES.map((status) => `<option value="${esc(status.value)}"${status.value === question.status ? ' selected' : ''}>${esc(status.label)}</option>`).join('')}
+          </select>
+        </label>
+        <details class="skincare-product-edit">
+          <summary>Edit question</summary>
+          <form data-form="puberty-question-edit" data-id="${esc(question.id)}" novalidate style="margin-top:12px">
+            <label class="field" style="margin-top:0">
+              <span class="field-label">Question</span>
+              <textarea id="puberty-edit-question-${esc(question.id)}" name="text" maxlength="${PUBERTY_QUESTION_MAX}">${esc(question.text)}</textarea>
+            </label>
+            <label class="field">
+              <span class="field-label">Who to ask</span>
+              <select id="puberty-edit-professional-${esc(question.id)}" name="professional">
+                ${PUBERTY_PROFESSIONALS.map((person) => `<option value="${esc(person.value)}"${person.value === question.professional ? ' selected' : ''}>${esc(person.label)}</option>`).join('')}
+              </select>
+            </label>
+            <label class="field">
+              <span class="field-label">Context or notes (optional)</span>
+              <textarea id="puberty-edit-note-${esc(question.id)}" name="note" maxlength="${PUBERTY_NOTE_MAX}">${esc(question.note)}</textarea>
+            </label>
+            <p class="field-error" data-puberty-edit-error hidden>Add a question before saving.</p>
+            <button class="btn btn-secondary btn-sm" type="submit" data-focus-key="puberty-question-save-${esc(question.id)}" style="margin-top:12px">Save question</button>
+          </form>
+        </details>
+      </div>
+      <button class="btn btn-text" type="button" data-action="puberty-question-remove" data-id="${esc(question.id)}" data-focus-key="puberty-question-${esc(question.id)}" aria-label="Delete question">Delete</button>
+    </article>`;
+  }
+
+  function pubertyQuestionsHTML() {
+    const questions = puberty.questions;
+    const open = questions.filter((entry) => entry.status === 'open').length;
+    return `<section class="card" id="puberty-questions">
+        <div class="section-head"><h2>Questions for a professional</h2><span class="pill">${open} open</span></div>
+        <p class="lede">Write the questions you want to ask a GP, nurse, pharmacist or counsellor. This notebook stores the question only; it does not answer it, diagnose anything or recommend treatment.</p>
+        <p class="field-help">Private to this browser. Entries are included in Export all and removed by Delete all; nothing is sent anywhere.</p>
+        <form data-form="puberty-question" novalidate style="margin-top:16px">
+          <label class="field" style="margin-top:0">
+            <span class="field-label">Your question</span>
+            <textarea id="puberty-question-text" name="text" maxlength="${PUBERTY_QUESTION_MAX}" placeholder="e.g. What changes are typical at my age?"></textarea>
+          </label>
+          <label class="field">
+            <span class="field-label">Who to ask</span>
+            <select id="puberty-question-professional" name="professional">
+              ${PUBERTY_PROFESSIONALS.map((person) => `<option value="${esc(person.value)}">${esc(person.label)}</option>`).join('')}
+            </select>
+          </label>
+          <label class="field">
+            <span class="field-label">Context or notes (optional)</span>
+            <textarea id="puberty-question-note" name="note" maxlength="${PUBERTY_NOTE_MAX}" placeholder="e.g. I want to understand timing, not ask for treatment."></textarea>
+          </label>
+          <p class="field-error" id="puberty-question-error" hidden>Add a question before saving.</p>
+          <button class="btn btn-primary btn-block" type="submit" data-focus-key="puberty-question-add" style="margin-top:16px">Add question</button>
+        </form>
+        ${questions.length
+          ? `<div class="item-list">${questions.map((question) => pubertyQuestionCard(question)).join('')}</div>`
+          : '<p class="lede" style="margin-top:16px">No questions saved yet. Add one above before your next appointment.</p>'}
+      </section>`;
+  }
+
+  function pubertyToolkitHTML() {
+    return `<section id="puberty-toolkit" class="stack-lg">
+      <section class="card">
+        <p class="meta">Puberty notebook</p>
+        <h2 style="margin-top:8px">Your private education notebook</h2>
+        <p class="lede">A glossary, a trusted-resource reading list and a place to keep questions for a professional. It stores your notes; it does not give treatment, prescribe anything or recommend hormones.</p>
+        <p class="field-help">Saved in this browser only. No uploads, account, network call or medical record. Edit any starter entry to match your class.</p>
+      </section>
+      ${pubertyGlossaryHTML()}
+      ${pubertyResourcesHTML()}
+      ${pubertyQuestionsHTML()}
+    </section>`;
+  }
+
+  function savePubertyTerm() {
+    const termEl = $('#puberty-term-name');
+    const definitionEl = $('#puberty-term-definition');
+    const error = $('#puberty-term-error');
+    const term = termEl ? clampPubertyText(termEl.value, PUBERTY_TERM_MAX).trim() : '';
+    const definition = definitionEl ? clampPubertyText(definitionEl.value, PUBERTY_DEFINITION_MAX).trim() : '';
+    if (!term || !definition) {
+      if (error) error.hidden = false;
+      if (!term && termEl) termEl.focus();
+      else if (definitionEl) definitionEl.focus();
+      return;
+    }
+    puberty.terms.push({ id: uid('puberty-term'), term, definition });
+    savePuberty();
+    renderCurrent();
+    toast('Glossary term saved.');
+  }
+
+  function updatePubertyTerm(form) {
+    const term = puberty.terms.find((entry) => entry.id === form.dataset.id);
+    if (!term) return;
+    const termField = form.elements.namedItem('term');
+    const definitionField = form.elements.namedItem('definition');
+    const nextTerm = termField ? clampPubertyText(termField.value, PUBERTY_TERM_MAX).trim() : '';
+    const nextDefinition = definitionField ? clampPubertyText(definitionField.value, PUBERTY_DEFINITION_MAX).trim() : '';
+    const error = form.querySelector('[data-puberty-edit-error]');
+    if (!nextTerm || !nextDefinition) {
+      if (error) error.hidden = false;
+      if (!nextTerm && termField) termField.focus();
+      else if (definitionField) definitionField.focus();
+      return;
+    }
+    term.term = nextTerm;
+    term.definition = nextDefinition;
+    savePuberty();
+    renderCurrent();
+    toast('Glossary term updated.');
+  }
+
+  function removePubertyTerm(id) {
+    puberty.terms = puberty.terms.filter((entry) => entry.id !== id);
+    savePuberty();
+    renderCurrent();
+    toast('Glossary term deleted.');
+  }
+
+  function savePubertyResource() {
+    const titleEl = $('#puberty-resource-title');
+    const publisherEl = $('#puberty-resource-publisher');
+    const urlEl = $('#puberty-resource-url');
+    const noteEl = $('#puberty-resource-note');
+    const error = $('#puberty-resource-error');
+    const title = titleEl ? clampPubertyText(titleEl.value, PUBERTY_RESOURCE_TITLE_MAX).trim() : '';
+    const url = normalizePubertyUrl(urlEl ? urlEl.value : '');
+    if (!title || !url) {
+      if (error) error.hidden = false;
+      if (!title && titleEl) titleEl.focus();
+      else if (urlEl) urlEl.focus();
+      return;
+    }
+    puberty.resources.push({
+      id: uid('puberty-resource'),
+      title,
+      publisher: publisherEl ? clampPubertyText(publisherEl.value, PUBERTY_RESOURCE_PUBLISHER_MAX).trim() : '',
+      url,
+      note: noteEl ? clampPubertyText(noteEl.value, PUBERTY_RESOURCE_NOTE_MAX).trim() : '',
+      read: false,
+    });
+    savePuberty();
+    renderCurrent();
+    toast('Resource added to the reading list.');
+  }
+
+  function togglePubertyResourceRead(input) {
+    const resource = puberty.resources.find((entry) => entry.id === input.dataset.id);
+    if (!resource) return;
+    resource.read = input.checked;
+    savePuberty();
+    renderCurrent();
+    toast(resource.read ? 'Marked as read.' : 'Marked as unread.');
+  }
+
+  function removePubertyResource(id) {
+    puberty.resources = puberty.resources.filter((entry) => entry.id !== id);
+    savePuberty();
+    renderCurrent();
+    toast('Resource deleted from the reading list.');
+  }
+
+  function savePubertyQuestion() {
+    const textEl = $('#puberty-question-text');
+    const professionalEl = $('#puberty-question-professional');
+    const noteEl = $('#puberty-question-note');
+    const error = $('#puberty-question-error');
+    const text = textEl ? clampPubertyText(textEl.value, PUBERTY_QUESTION_MAX).trim() : '';
+    if (!text) {
+      if (error) error.hidden = false;
+      if (textEl) textEl.focus();
+      return;
+    }
+    puberty.questions.push({
+      id: uid('puberty-question'),
+      text,
+      professional: professionalEl && PUBERTY_PROFESSIONALS.some((p) => p.value === professionalEl.value) ? professionalEl.value : 'gp',
+      note: noteEl ? clampPubertyText(noteEl.value, PUBERTY_NOTE_MAX).trim() : '',
+      status: 'open',
+      createdAt: new Date().toISOString(),
+    });
+    savePuberty();
+    renderCurrent();
+    toast('Question saved in this browser.');
+  }
+
+  function updatePubertyQuestion(form) {
+    const question = puberty.questions.find((entry) => entry.id === form.dataset.id);
+    if (!question) return;
+    const textField = form.elements.namedItem('text');
+    const professionalField = form.elements.namedItem('professional');
+    const noteField = form.elements.namedItem('note');
+    const text = textField ? clampPubertyText(textField.value, PUBERTY_QUESTION_MAX).trim() : '';
+    const error = form.querySelector('[data-puberty-edit-error]');
+    if (!text) {
+      if (error) error.hidden = false;
+      if (textField) textField.focus();
+      return;
+    }
+    question.text = text;
+    question.professional = professionalField && PUBERTY_PROFESSIONALS.some((p) => p.value === professionalField.value) ? professionalField.value : 'gp';
+    question.note = noteField ? clampPubertyText(noteField.value, PUBERTY_NOTE_MAX).trim() : '';
+    savePuberty();
+    renderCurrent();
+    toast('Question updated.');
+  }
+
+  function setPubertyQuestionStatus(select) {
+    const question = puberty.questions.find((entry) => entry.id === select.dataset.id);
+    if (!question) return;
+    question.status = PUBERTY_QUESTION_STATUSES.some((status) => status.value === select.value) ? select.value : 'open';
+    savePuberty();
+    renderCurrent();
+    toast('Question status saved.');
+  }
+
+  function removePubertyQuestion(id) {
+    puberty.questions = puberty.questions.filter((entry) => entry.id !== id);
+    savePuberty();
+    renderCurrent();
+    toast('Question deleted.');
+  }
+
   /* ---------- Products ---------- */
 
   function renderProducts() {
@@ -3346,6 +3835,7 @@
       note: 'Sample/demo data from browser localStorage. No real account, photo or payment data.',
       state,
       hygiene,
+      puberty,
     });
     toast('Demo data export started.');
   }
@@ -3365,10 +3855,12 @@
     state = defaultState();
     hygiene = defaultHygiene();
     fashion = defaultFashion();
+    puberty = defaultPuberty();
     if (storageOk) {
       try { localStorage.removeItem(KEY); } catch (e) { /* no-op */ }
       try { localStorage.removeItem(HYGIENE_KEY); } catch (e) { /* no-op */ }
       try { localStorage.removeItem(FASHION_KEY); } catch (e) { /* no-op */ }
+      try { localStorage.removeItem(PUBERTY_KEY); } catch (e) { /* no-op */ }
     }
     confirmDelete = false;
     setupConsent = false;
@@ -3488,6 +3980,20 @@
           }
         }
       }
+      else if (action === 'open-puberty') {
+        showView('plan');
+        const section = document.getElementById('puberty-toolkit');
+        if (section) {
+          const strip = document.getElementById('demo-strip');
+          const offset = (strip ? strip.offsetHeight : 0) + 8;
+          window.scrollTo(0, Math.max(0, section.getBoundingClientRect().top + window.scrollY - offset));
+          const heading = section.querySelector('h2');
+          if (heading) {
+            heading.setAttribute('tabindex', '-1');
+            heading.focus({ preventScroll: true });
+          }
+        }
+      }
       else if (action === 'toggle-done') toggleDone(id);
       else if (action === 'plan-confirm') confirmPlan();
       else if (action === 'plan-discard') discardPlan();
@@ -3577,6 +4083,9 @@
       else if (action === 'hygiene-replenish-remove') removeHygieneReplenish(id);
       else if (action === 'fashion-item-remove') removeFashionItem(id);
       else if (action === 'fashion-outfit-remove') removeFashionOutfit(id);
+      else if (action === 'puberty-term-remove') removePubertyTerm(id);
+      else if (action === 'puberty-resource-remove') removePubertyResource(id);
+      else if (action === 'puberty-question-remove') removePubertyQuestion(id);
     });
 
     $('#setup-back').addEventListener('click', setupBack);
@@ -3666,6 +4175,21 @@
       } else if (event.target.matches('[data-form="fashion-outfit"]')) {
         event.preventDefault();
         saveFashionOutfit();
+      } else if (event.target.matches('[data-form="puberty-term"]')) {
+        event.preventDefault();
+        savePubertyTerm();
+      } else if (event.target.matches('[data-form="puberty-term-edit"]')) {
+        event.preventDefault();
+        updatePubertyTerm(event.target);
+      } else if (event.target.matches('[data-form="puberty-resource"]')) {
+        event.preventDefault();
+        savePubertyResource();
+      } else if (event.target.matches('[data-form="puberty-question"]')) {
+        event.preventDefault();
+        savePubertyQuestion();
+      } else if (event.target.matches('[data-form="puberty-question-edit"]')) {
+        event.preventDefault();
+        updatePubertyQuestion(event.target);
       }
     });
 
@@ -3704,6 +4228,13 @@
     });
 
     document.addEventListener('change', (event) => {
+      const read = event.target.closest('[data-puberty-resource-read]');
+      if (read) { togglePubertyResourceRead(read); return; }
+      const status = event.target.closest('[data-puberty-question-status]');
+      if (status) setPubertyQuestionStatus(status);
+    });
+
+    document.addEventListener('change', (event) => {
       const input = event.target.closest('[data-edit-field]');
       if (!input) return;
       const action = state.plan.actions.find((a) => a.id === input.dataset.editId);
@@ -3730,6 +4261,9 @@
         renderCurrent();
       } else if (event.key === FASHION_KEY) {
         fashion = loadFashion();
+        renderCurrent();
+      } else if (event.key === PUBERTY_KEY) {
+        puberty = loadPuberty();
         renderCurrent();
       }
     });
