@@ -2154,6 +2154,53 @@ def test_today_puberty_entry(page, context, errors):
     print("      Today puberty card mirrors the notebook and links into Plan")
 
 
+@scenario("Anti-Aging checklist and weekly reflection are editable, dated, persistent and deletable")
+def test_habit_dashboard(page, context, errors):
+    goto(page)
+    setup(page)
+    page.click('.tab[data-view="plan"]')
+    visible(page, "#habit-dashboard")
+    habits = page.locator('[data-form="habit-day"]')
+    habits.locator('[name="date"]').fill('2025-01-07')
+    habits.locator('[name="sleep"]').check()
+    habits.locator('[name="sun"]').check()
+    habits.get_by_role('button', name='Save checklist').click()
+    entry = page.locator('#habit-history').get_by_text('2025-01-07', exact=True)
+    assert entry.is_visible()
+    week = page.locator('[data-form="habit-week"]')
+    week.locator('[name="date"]').fill('2025-01-08')
+    week.locator('[name="reflection"]').fill('Make time for a consistent routine.')
+    week.get_by_role('button', name='Save reflection').click()
+    journal = page.locator('#habit-journal')
+    assert '2025-01-06' in journal.inner_text()
+    assert 'Make time for a consistent routine.' in journal.inner_text()
+
+    page.reload(wait_until='domcontentloaded')
+    page.click('.tab[data-view="plan"]')
+    assert entry.is_visible()
+    page.locator('#habit-history').get_by_role('button', name='Edit checklist for 2025-01-07').click()
+    assert habits.locator('[name="sleep"]').is_checked()
+    assert habits.locator('[name="sun"]').is_checked()
+    habits.locator('[name="sun"]').uncheck()
+    habits.get_by_role('button', name='Save checklist').click()
+    assert 'Sun protection: not checked' in page.locator('#habit-history').inner_text()
+    journal.get_by_role('button', name='Edit reflection for 2025-01-06').click()
+    assert week.locator('[name="reflection"]').input_value() == 'Make time for a consistent routine.'
+    week.locator('[name="reflection"]').fill('Try a smaller next step.')
+    week.get_by_role('button', name='Save reflection').click()
+    assert 'Try a smaller next step.' in journal.inner_text()
+    assert 'Make time for a consistent routine.' not in journal.inner_text()
+    shot(page, "32-anti-aging-dashboard-390.png")
+
+    page.locator('#settings-btn').click()
+    page.click('[data-action="delete-all"]')
+    page.click('[data-action="delete-all-confirm"]')
+    page.reload(wait_until='domcontentloaded')
+    page.click('.tab[data-view="plan"]')
+    assert 'No checklist entries yet.' in page.locator('#habit-history').inner_text()
+    assert 'No reflections yet.' in journal.inner_text()
+
+
 @scenario("Guide is honest, products are not fabricated, export/delete work")
 def test_guide_settings_products(page, context, errors):
     goto(page)
@@ -2538,6 +2585,7 @@ def main():
                 test_puberty_resources,
                 test_puberty_questions,
                 test_puberty_privacy_export_delete,
+                test_habit_dashboard,
                 test_today_puberty_entry,
                 test_guide_settings_products,
                 test_cloud_mock,

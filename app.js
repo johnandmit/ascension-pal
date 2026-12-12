@@ -330,6 +330,7 @@
         checks: {},
         products: [],
       },
+      habits: { days: {}, reflections: {} },
       sampleProfile: false,
     };
   }
@@ -391,6 +392,7 @@
           checks: normalizeSkincareChecks(parsed.skincare && parsed.skincare.checks),
           products: normalizeSkincareProducts(parsed.skincare && parsed.skincare.products),
         },
+        habits: loadHabitEntries(parsed.habits),
       };
     } catch (e) { return base; }
   }
@@ -1182,7 +1184,7 @@
       parts.push(skincareToolkitHTML());
       parts.push(hygieneToolkitHTML());
       parts.push(fashionToolkitHTML());
-      parts.push(pubertyToolkitHTML());
+      parts.push(pubertyToolkitHTML(), habitDashboardHTML());
       host.innerHTML = parts.join('') + '</div>';
       return;
     }
@@ -1233,7 +1235,7 @@
     parts.push(skincareToolkitHTML());
     parts.push(hygieneToolkitHTML());
     parts.push(fashionToolkitHTML());
-    parts.push(pubertyToolkitHTML());
+    parts.push(pubertyToolkitHTML(), habitDashboardHTML());
     host.innerHTML = parts.join('') + '</div>';
   }
 
@@ -3248,6 +3250,129 @@
     </section>`;
   }
 
+  /* ---------- Sustainable habits dashboard ---------- */
+
+  function isHabitDate(value) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+    const day = new Date(`${value}T12:00:00Z`);
+    return Number.isFinite(day.getTime()) && day.toISOString().slice(0, 10) === value;
+  }
+
+  function habitWeek(date) {
+    const weekday = new Date(`${date}T12:00:00Z`).getUTCDay();
+    return addDaysISO(date, -((weekday + 6) % 7));
+  }
+
+  function loadHabitEntries(raw) {
+    const days = {};
+    const reflections = {};
+    for (const [date, entry] of Object.entries(raw?.days || {})) {
+      if (isHabitDate(date) && entry && typeof entry === 'object') {
+        days[date] = { sleep: entry.sleep === true, sun: entry.sun === true };
+      }
+    }
+    for (const [date, text] of Object.entries(raw?.reflections || {})) {
+      if (isHabitDate(date) && habitWeek(date) === date && typeof text === 'string' && text.trim()) {
+        reflections[date] = text.slice(0, 1000);
+      }
+    }
+    return { days, reflections };
+  }
+
+  function habitHistoryHTML() {
+    const dates = Object.keys(state.habits.days).sort().reverse();
+    if (!dates.length) return '<p class="field-help">No checklist entries yet.</p>';
+    return dates.map((date) => {
+      const entry = state.habits.days[date];
+      return `<div class="card-soft stack">
+        <strong>${esc(date)}</strong>
+        <p>Sleep routine: ${entry.sleep ? 'checked' : 'not checked'}<br>Sun protection: ${entry.sun ? 'checked' : 'not checked'}</p>
+        <button class="btn btn-secondary" type="button" data-action="habit-edit-day" data-id="${esc(date)}" aria-label="Edit checklist for ${esc(date)}">Edit checklist</button>
+      </div>`;
+    }).join('');
+  }
+
+  function habitJournalHTML() {
+    const dates = Object.keys(state.habits.reflections).sort().reverse();
+    if (!dates.length) return '<p class="field-help">No reflections yet.</p>';
+    return dates.map((date) => `<div class="card-soft stack">
+      <strong>Week of ${esc(date)}</strong>
+      <p style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(state.habits.reflections[date])}</p>
+      <button class="btn btn-secondary" type="button" data-action="habit-edit-week" data-id="${esc(date)}" aria-label="Edit reflection for ${esc(date)}">Edit reflection</button>
+    </div>`).join('');
+  }
+
+  function habitDashboardHTML() {
+    const today = todayISO();
+    const currentWeek = habitWeek(today);
+    const day = state.habits.days[today] || {};
+    return `<section id="habit-dashboard" class="stack-lg" aria-labelledby="habit-heading">
+      <section class="card stack">
+        <p class="meta">Anti-Aging toolkit</p>
+        <h2 id="habit-heading">Sustainable habits</h2>
+        <p class="lede">Keep a record of the habits you choose. This dashboard does not make health predictions.</p>
+        <form data-form="habit-day" class="stack">
+          <h3>Daily checklist</h3>
+          <label for="habit-date">Checklist date</label>
+          <input id="habit-date" name="date" type="date" value="${esc(today)}" max="${esc(today)}" required>
+          <label><input name="sleep" type="checkbox"${day.sleep ? ' checked' : ''}> Followed my sleep routine</label>
+          <label><input name="sun" type="checkbox"${day.sun ? ' checked' : ''}> Used sun protection as planned</label>
+          <button class="btn btn-primary" type="submit">Save checklist</button>
+        </form>
+      </section>
+      <section class="card stack">
+        <form data-form="habit-week" class="stack">
+          <h3>Weekly reflection</h3>
+          <label for="habit-week-date">Pick a date in the week</label>
+          <input id="habit-week-date" name="date" type="date" value="${esc(currentWeek)}" max="${esc(today)}" required>
+          <label for="habit-reflection">What worked? What will you try next?</label>
+          <textarea id="habit-reflection" name="reflection" rows="4" maxlength="1000" required>${esc(state.habits.reflections[currentWeek] || '')}</textarea>
+          <button class="btn btn-primary" type="submit">Save reflection</button>
+        </form>
+        <div id="habit-journal" class="stack" aria-live="polite">${habitJournalHTML()}</div>
+      </section>
+      <section class="card stack">
+        <h3>Habit history</h3>
+        <div id="habit-history" class="stack" aria-live="polite">${habitHistoryHTML()}</div>
+      </section>
+    </section>`;
+  }
+
+  function selectHabitDate(form, date) {
+    if (!isHabitDate(date) || date > todayISO()) return;
+    const fields = form.elements;
+    if (form.dataset.form === 'habit-day') {
+      fields.date.value = date;
+      const entry = state.habits.days[date] || {};
+      fields.sleep.checked = !!entry.sleep;
+      fields.sun.checked = !!entry.sun;
+    } else {
+      const week = habitWeek(date);
+      fields.date.value = week;
+      fields.reflection.value = state.habits.reflections[week] || '';
+    }
+  }
+
+  function saveHabitEntry(form) {
+    const date = form.elements.date.value;
+    if (!isHabitDate(date) || date > todayISO()) return;
+    if (form.dataset.form === 'habit-day') {
+      state.habits.days[date] = { sleep: form.elements.sleep.checked, sun: form.elements.sun.checked };
+      save();
+      $('#habit-history').innerHTML = habitHistoryHTML();
+      toast('Checklist saved.');
+    } else {
+      const text = form.elements.reflection.value.trim().slice(0, 1000);
+      if (!text) { toast('Write a reflection before saving.'); return; }
+      const week = habitWeek(date);
+      state.habits.reflections[week] = text;
+      save();
+      selectHabitDate(form, week);
+      $('#habit-journal').innerHTML = habitJournalHTML();
+      toast('Weekly reflection saved.');
+    }
+  }
+
   function savePubertyTerm() {
     const termEl = $('#puberty-term-name');
     const definitionEl = $('#puberty-term-definition');
@@ -3888,6 +4013,13 @@
       if (action === 'open-settings') showView('settings');
       else if (action === 'back-today') showView('today');
       else if (action === 'back-plan') showView('plan');
+      else if (action === 'habit-edit-day' || action === 'habit-edit-week') {
+        const form = $(action === 'habit-edit-day' ? '[data-form="habit-day"]' : '[data-form="habit-week"]');
+        if (form) {
+          selectHabitDate(form, id);
+          form.elements.date.focus();
+        }
+      }
       else if (action === 'open-setup') {
         state.setup.step = state.setup.completed ? 1 : (Number(state.setup.step) || 1);
         save();
@@ -4123,8 +4255,17 @@
 
     $('#settings-btn').addEventListener('click', () => showView('settings'));
 
+    document.addEventListener('change', (event) => {
+      if (event.target.matches('#habit-date, #habit-week-date')) {
+        selectHabitDate(event.target.form, event.target.value);
+      }
+    });
+
     document.addEventListener('submit', (event) => {
-      if (event.target.matches('[data-form="checkin"]')) {
+      if (event.target.matches('[data-form="habit-day"], [data-form="habit-week"]')) {
+        event.preventDefault();
+        saveHabitEntry(event.target);
+      } else if (event.target.matches('[data-form="checkin"]')) {
         event.preventDefault();
         saveCheckin(event.target);
       } else if (event.target.matches('[data-form="hair-product"]')) {
