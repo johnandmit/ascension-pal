@@ -2201,6 +2201,23 @@ def test_habit_dashboard(page, context, errors):
     assert 'No reflections yet.' in journal.inner_text()
 
 
+@scenario("Anti-Aging toolkit opens from Today and from a direct #anti-aging link")
+def test_habit_entry_points(page, context, errors):
+    goto(page)
+    setup(page)
+    visible(page, "#view-today")
+    assert_text(page, "Anti-Aging habits")
+    page.get_by_role("button", name="Open anti-aging toolkit").click()
+    visible(page, "#view-plan")
+    visible(page, "#habit-dashboard")
+    page.locator("#habit-dashboard").get_by_text("Sustainable habits").first.wait_for(state="visible", timeout=5000)
+
+    page.goto(BASE + "#anti-aging", wait_until="domcontentloaded")
+    visible(page, "#habit-dashboard")
+    assert page.is_visible("#view-plan")
+    shot(page, "33-anti-aging-deeplink-390.png")
+
+
 @scenario("Guide is honest, products are not fabricated, export/delete work")
 def test_guide_settings_products(page, context, errors):
     goto(page)
@@ -2587,6 +2604,7 @@ def main():
                 test_puberty_privacy_export_delete,
                 test_habit_dashboard,
                 test_today_puberty_entry,
+                test_habit_entry_points,
                 test_guide_settings_products,
                 test_cloud_mock,
                 test_cloud_restore_stale_local,

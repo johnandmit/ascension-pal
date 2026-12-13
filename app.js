@@ -589,6 +589,28 @@
     }
   }
 
+  function focusToolkitSection(sectionId) {
+    showView('plan');
+    const section = document.getElementById(sectionId);
+    if (!section) return;
+    const strip = document.getElementById('demo-strip');
+    const offset = (strip ? strip.offsetHeight : 0) + 8;
+    window.scrollTo(0, Math.max(0, section.getBoundingClientRect().top + window.scrollY - offset));
+    const heading = section.querySelector('h2');
+    if (heading) {
+      heading.setAttribute('tabindex', '-1');
+      heading.focus({ preventScroll: true });
+    }
+  }
+
+  function applyDeepLink() {
+    const target = String(location.hash || '').replace('#', '').toLowerCase();
+    if (target === 'anti-aging' || target === 'antiaging' || target === 'habits') {
+      if (!state.setup.completed) return;
+      focusToolkitSection('habit-dashboard');
+    }
+  }
+
   /* ---------- Setup ---------- */
 
   function setupStep() {
@@ -742,6 +764,13 @@
     return `Routine ${days} of 7 days · ${products} product${products === 1 ? '' : 's'} saved · ${checkins} check-in${checkins === 1 ? '' : 's'} saved.`;
   }
 
+  function habitStatusLine() {
+    const days = Object.keys(state.habits.days).length;
+    const weeks = Object.keys(state.habits.reflections).length;
+    const dayWord = days === 1 ? 'day' : 'days';
+    return `Checklist saved for ${days} ${dayWord} · ${weeks} weekly reflection${weeks === 1 ? '' : 's'} saved.`;
+  }
+
   function dietPlannedMeals() {
     return DIET_DAYS.reduce((count, day) => count + DIET_MEALS
       .filter((meal) => String((state.diet.board[day.key] || {})[meal.key] || '').trim()).length, 0);
@@ -859,6 +888,13 @@
         <h2>Puberty notebook</h2>
         <p class="lede">${pubertyStatusLine()}</p>
         <button class="btn btn-primary btn-block" data-action="open-puberty" data-focus-key="today-puberty" style="margin-top:16px">Open puberty notebook</button>
+      </section>`);
+
+      parts.push(`<section class="card">
+        <p class="meta">Anti-Aging toolkit</p>
+        <h2>Anti-Aging habits</h2>
+        <p class="lede">${habitStatusLine()}</p>
+        <button class="btn btn-primary btn-block" data-action="open-habits" data-focus-key="today-habits" style="margin-top:16px">Open anti-aging toolkit</button>
       </section>`);
 
       if (isUnder18()) {
@@ -4042,6 +4078,7 @@
           }
         }
       }
+      else if (action === 'open-habits') focusToolkitSection('habit-dashboard');
       else if (action === 'open-diet') {
         showView('plan');
         const section = document.getElementById('diet-toolkit');
@@ -4426,6 +4463,8 @@
     } else {
       showView('today');
     }
+    window.addEventListener('hashchange', applyDeepLink);
+    applyDeepLink();
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
