@@ -29,6 +29,7 @@ KEY = "ascensionPal.demo.v1"
 HYGIENE_KEY = "ascensionPal.hygiene.v1"
 FASHION_KEY = "ascensionPal.fashion.v1"
 PUBERTY_KEY = "ascensionPal.puberty.v1"
+PHARMACOLOGY_KEY = "ascensionPal.pharmacology.v1"
 RESULTS = []
 
 
@@ -154,6 +155,19 @@ def shot(page, name):
     print(f"      shot: {name}")
 
 
+def shot_scrolled(page, name, selector):
+    """Capture the viewport with a named toolkit section in view."""
+    SHOTS.mkdir(parents=True, exist_ok=True)
+    try:
+        page.wait_for_selector("#toast[hidden]", timeout=4000)
+    except Exception:
+        page.evaluate("document.getElementById('toast').hidden = true")
+    page.locator(selector).scroll_into_view_if_needed()
+    page.wait_for_timeout(120)
+    page.screenshot(path=str(SHOTS / name))
+    print(f"      shot: {name}")
+
+
 def stored(page):
     return page.evaluate(f"() => {{ const raw = localStorage.getItem('{KEY}'); return raw ? JSON.parse(raw) : null; }}")
 
@@ -198,6 +212,17 @@ def puberty_stored(page):
 def open_puberty(page):
     page.click('[data-action="open-puberty"]')
     visible(page, "#puberty-toolkit")
+
+
+def pharmacology_stored(page):
+    return page.evaluate(
+        f"() => {{ const raw = localStorage.getItem('{PHARMACOLOGY_KEY}'); return raw ? JSON.parse(raw) : null; }}"
+    )
+
+
+def open_pharmacology(page):
+    page.click('[data-action="open-pharmacology"]')
+    visible(page, "#pharmacology-toolkit")
 
 
 def app_today(page):
@@ -2154,6 +2179,266 @@ def test_today_puberty_entry(page, context, errors):
     print("      Today puberty card mirrors the notebook and links into Plan")
 
 
+@scenario("Pharmacology notes, glossary and clinician questions are editable, deletable and persist")
+def test_pharmacology_organizer(page, context, errors):
+    goto(page)
+    setup(page)
+    visible(page, "#view-today")
+    assert_text(page, "Pharmacology reference organizer")
+    assert_text(page, "0 class notes · 12 glossary terms · 0 open questions · 5 source links.")
+    open_pharmacology(page)
+    assert_text(page, "study organizer")
+    assert_text(page, "not medical advice")
+    assert_text(page, "does not record doses")
+    assert page.locator("#pharmacology-toolkit script, #pharmacology-toolkit iframe, #pharmacology-toolkit img").count() == 0
+    assert page.locator(".pharmacology-source").count() == 5, page.locator(".pharmacology-source").count()
+    links = page.eval_on_selector_all(
+        "#pharmacology-sources a[href]",
+        "els => els.map(a => ({href: a.href, target: a.target, rel: a.rel}))",
+    )
+    assert len(links) == 5, links
+    assert all(link["href"].startswith("https://") for link in links), links
+    assert all(link["target"] == "_blank" for link in links), links
+    assert all("noopener" in link["rel"] and "noreferrer" in link["rel"] for link in links), links
+    assert_text(page, "No class notes yet")
+
+    page.click('[data-form="pharmacology-note"] button[type="submit"]')
+    page.wait_for_timeout(160)
+    assert page.locator("#pharm-note-error").is_visible(), "empty class note must be refused"
+
+    page.fill("#pharm-note-title", "My dose")
+    page.fill("#pharm-note-body", "Take 20 mg twice daily and repeat every 8 hours.")
+    page.click('[data-form="pharmacology-note"] button[type="submit"]')
+    page.wait_for_timeout(160)
+    assert page.locator("#pharm-note-error").is_visible(), "dose-like content must be refused"
+    assert "does not record doses" in page.locator("#pharm-note-error").inner_text().lower()
+    assert page.locator(".pharmacology-note").count() == 0, "refused note must not be stored"
+
+    page.fill("#pharm-note-title", "Pharmacokinetics overview")
+    page.fill("#pharm-note-body", "Absorption, distribution, metabolism and excretion describe how a substance moves through the body over time.")
+    page.click('[data-form="pharmacology-note"] button[type="submit"]')
+    wait_text(page, "Pharmacokinetics overview")
+    notes = pharmacology_stored(page)["notes"]
+    assert len(notes) == 1, notes
+    note = notes[0]
+    assert note["title"] == "Pharmacokinetics overview", note
+    assert note["body"].startswith("Absorption, distribution"), note
+
+    card = page.locator(f'.pharmacology-note[data-note-id="{note["id"]}"]')
+    card.locator("summary", has_text="Edit note").click()
+    card.locator('input[name="title"]').fill("Pharmacokinetics and half-life")
+    card.locator('textarea[name="body"]').fill("Half-life is the time it takes for the amount of a substance in the body to reduce by half.")
+    card.locator('button[type="submit"]').click()
+    wait_text(page, "Pharmacokinetics and half-life")
+    edited = next(entry for entry in pharmacology_stored(page)["notes"] if entry["id"] == note["id"])
+    assert edited["title"] == "Pharmacokinetics and half-life", edited
+    assert edited["body"].startswith("Half-life is the time"), edited
+
+    assert page.locator(".pharmacology-term").count() == 12, page.locator(".pharmacology-term").count()
+    page.fill("#pharm-term-name", "First-pass effect")
+    page.fill("#pharm-term-definition", "The amount of an ingested substance that is processed by the liver before it reaches the rest of the body.")
+    page.click('[data-form="pharmacology-term"] button[type="submit"]')
+    wait_text(page, "First-pass effect")
+    terms = pharmacology_stored(page)["terms"]
+    assert len(terms) == 13, terms
+    added_term = next(term for term in terms if term["term"] == "First-pass effect")
+    term_card = page.locator(f'.pharmacology-term[data-term-id="{added_term["id"]}"]')
+    term_card.locator("summary", has_text="Edit term").click()
+    term_card.locator('input[name="term"]').fill("First-pass metabolism")
+    term_card.locator('textarea[name="definition"]').fill("How much of an ingested substance is processed by the liver before it reaches the rest of the body.")
+    term_card.locator('button[type="submit"]').click()
+    wait_text(page, "First-pass metabolism")
+    edited_term = next(term for term in pharmacology_stored(page)["terms"] if term["id"] == added_term["id"])
+    assert edited_term["term"] == "First-pass metabolism", edited_term
+    page.click(f'[data-action="pharmacology-term-remove"][data-id="{added_term["id"]}"]')
+    page.wait_for_timeout(160)
+    assert len(pharmacology_stored(page)["terms"]) == 12, pharmacology_stored(page)["terms"]
+
+    withdrawal = next(term for term in pharmacology_stored(page)["terms"] if term["term"] == "Withdrawal")
+    page.click(f'[data-action="pharmacology-term-remove"][data-id="{withdrawal["id"]}"]')
+    page.wait_for_timeout(160)
+    assert len(pharmacology_stored(page)["terms"]) == 11, pharmacology_stored(page)["terms"]
+
+    assert page.locator(".pharmacology-question").count() == 0, "question list must start empty"
+    page.click('[data-form="pharmacology-question"] button[type="submit"]')
+    page.wait_for_timeout(160)
+    assert page.locator("#pharm-question-error").is_visible(), "empty question must be refused"
+
+    page.fill("#pharm-question-text", "What should I understand before asking a pharmacist about a medicine?")
+    page.select_option("#pharm-question-professional", "pharmacist")
+    page.fill("#pharm-question-note", "General question for a routine appointment.")
+    page.click('[data-form="pharmacology-question"] button[type="submit"]')
+    wait_text(page, "What should I understand before asking a pharmacist")
+    questions = pharmacology_stored(page)["questions"]
+    assert len(questions) == 1, questions
+    question = questions[0]
+    assert question["professional"] == "pharmacist", question
+    assert question["status"] == "open", question
+
+    page.select_option(f'[data-pharmacology-question-status][data-id="{question["id"]}"]', "asked")
+    page.wait_for_timeout(200)
+    assert pharmacology_stored(page)["questions"][0]["status"] == "asked", pharmacology_stored(page)["questions"]
+
+    question_card = page.locator(f'.pharmacology-question[data-question-id="{question["id"]}"]')
+    question_card.locator("summary", has_text="Edit question").click()
+    question_card.locator('textarea[name="text"]').fill("How are medicines reviewed before they are made available?")
+    question_card.locator('select[name="professional"]').select_option("nurse")
+    question_card.locator('textarea[name="note"]').fill("Ask at a routine appointment; not about my own health.")
+    question_card.locator('button[type="submit"]').click()
+    wait_text(page, "How are medicines reviewed before they are made available?")
+    edited_question = next(entry for entry in pharmacology_stored(page)["questions"] if entry["id"] == question["id"])
+    assert edited_question["professional"] == "nurse", edited_question
+    assert edited_question["status"] == "asked", edited_question
+
+    page.reload(wait_until="domcontentloaded")
+    visible(page, "#view-today")
+    assert_text(page, "1 class note · 11 glossary terms · 0 open questions · 5 source links.")
+    open_pharmacology(page)
+    assert_text(page, "Pharmacokinetics and half-life")
+    assert_text(page, "How are medicines reviewed before they are made available?")
+    assert page.locator(f'[data-pharmacology-question-status][data-id="{question["id"]}"]').input_value() == "asked"
+    assert page.locator(".pharmacology-term").count() == 11, "deleted starter term must stay deleted after reload"
+    assert page.locator(".pharmacology-term", has_text="Withdrawal").count() == 0
+    shot_scrolled(page, "34-pharmacology-organizer-390.png", "#pharmacology-notes")
+
+    page.click(f'[data-action="pharmacology-note-remove"][data-id="{note["id"]}"]')
+    page.wait_for_timeout(160)
+    page.click(f'[data-action="pharmacology-question-remove"][data-id="{question["id"]}"]')
+    page.wait_for_timeout(160)
+    page.reload(wait_until="domcontentloaded")
+    visible(page, "#view-today")
+    assert_text(page, "0 class notes · 11 glossary terms · 0 open questions · 5 source links.")
+    open_pharmacology(page)
+    assert_text(page, "No class notes yet")
+    assert_text(page, "No questions saved yet")
+    assert page.locator(".pharmacology-note").count() == 0, "deleted note must not return"
+    assert page.locator(".pharmacology-question").count() == 0, "deleted question must not return"
+    print("      note, glossary and clinician question add/edit/delete all survived reload")
+
+
+@scenario("Pharmacology entry points work from Today and from a cold #pharmacology link")
+def test_pharmacology_entry_points(page, context, errors):
+    goto(page)
+    setup(page)
+    visible(page, "#view-today")
+    assert_text(page, "Pharmacology reference organizer")
+    page.locator('[data-action="open-pharmacology"]').first.click()
+    visible(page, "#view-plan")
+    visible(page, "#pharmacology-toolkit")
+    assert page.locator("#pharm-note-title").is_visible()
+
+    page.goto(BASE + "#pharmacology", wait_until="domcontentloaded")
+    visible(page, "#pharmacology-toolkit")
+    assert page.is_visible("#view-plan")
+
+    page.reload(wait_until="domcontentloaded")
+    visible(page, "#pharmacology-toolkit")
+    assert page.is_visible("#view-plan")
+    assert page.locator(".pharmacology-note").count() == 0
+    shot_scrolled(page, "35-pharmacology-entry-390.png", "#pharmacology-toolkit")
+
+    # A cold entry without setup must not bypass setup. The labelled sample
+    # profile completes setup and then honours the pending #pharmacology link.
+    page.evaluate("() => localStorage.clear()")
+    page.reload(wait_until="domcontentloaded")
+    visible(page, "#view-setup")
+    assert page.locator("#pharmacology-toolkit").count() == 0, "deep link must not bypass setup"
+    page.click("#setup-load-sample")
+    visible(page, "#pharmacology-toolkit")
+    assert page.is_visible("#view-plan")
+    assert stored(page)["sampleProfile"] is True
+    assert page.locator(".pharmacology-note").count() == 0, "sample profile must not invent notes"
+    assert page.locator(".pharmacology-question").count() == 0, "sample profile must not invent questions"
+    print("      Today button, cold/reload #pharmacology and setup-respecting sample entry all opened the organizer")
+
+
+@scenario("Pharmacology build is additive: existing goals, photos and progress survive")
+def test_pharmacology_additive_state(page, context, errors):
+    goto(page)
+    seed_state = {
+        "version": 1,
+        "setup": {
+            "completed": True, "step": 4, "ageBand": "18+", "priorities": ["skin"],
+            "budget": "60", "noCost": False, "city": "Wellington", "minutes": 10,
+            "bestTime": "evening", "timezone": "Pacific/Auckland",
+        },
+        "settings": {"units": "metric", "aiConsent": False},
+        "face": {
+            "results": [{
+                "key": "skin", "name": "Existing sample focus",
+                "visible": "Synthetic sample text kept from before this build.",
+                "why": "It proves existing photo results survived.",
+                "action": "Keep the existing record.",
+                "actionShort": "Keep existing record",
+                "pro": "Ask a pharmacist if needed.", "proType": "Pharmacist",
+            }],
+            "samplePhoto": True, "analysedAt": "2026-12-01T00:00:00.000Z", "skippedAt": None,
+        },
+        "plan": {
+            "status": "confirmed",
+            "actions": [{
+                "id": "action-keep", "title": "Keep this action",
+                "why": "Existing plan must survive the pharmacology build.",
+                "day": "Mon", "status": "active",
+            }],
+            "createdAt": "2026-12-01T00:00:00.000Z", "confirmedAt": "2026-12-01T00:00:00.000Z",
+        },
+        "completions": {"2026-12-14": ["action-keep"]},
+        "checkins": [{"id": "checkin-keep", "date": "2026-12-14", "did": "Existing progress", "felt": "Saved"}],
+        "sampleProfile": False,
+    }
+    seed_puberty = {
+        "version": 1,
+        "terms": [{"id": "puberty-term-custom", "term": "Custom existing term", "definition": "An existing notebook entry."}],
+        "resources": [],
+        "questions": [],
+    }
+    page.evaluate(
+        "([key, state, pkey, puberty]) => { localStorage.setItem(key, JSON.stringify(state)); localStorage.setItem(pkey, JSON.stringify(puberty)); }",
+        [KEY, seed_state, PUBERTY_KEY, seed_puberty],
+    )
+    page.reload(wait_until="domcontentloaded")
+    visible(page, "#view-today")
+    assert_text(page, "Keep this action")
+    page.click('.tab[data-view="face"]')
+    visible(page, "#view-face")
+    assert_text(page, "Existing sample focus")
+    page.click('.tab[data-view="plan"]')
+    visible(page, "#view-plan")
+    assert_text(page, "Keep this action")
+    page.click('.tab[data-view="progress"]')
+    visible(page, "#view-progress")
+    assert_text(page, "Existing progress")
+    page.click('.tab[data-view="today"]')
+    visible(page, "#view-today")
+    page.click('[data-action="open-puberty"]')
+    visible(page, "#puberty-toolkit")
+    assert_text(page, "Custom existing term")
+    page.click('.tab[data-view="today"]')
+    visible(page, "#view-today")
+
+    before_state = page.evaluate(f"() => localStorage.getItem('{KEY}')")
+    before_puberty = page.evaluate(f"() => localStorage.getItem('{PUBERTY_KEY}')")
+    open_pharmacology(page)
+    page.fill("#pharm-note-title", "Additive state note")
+    page.fill("#pharm-note-body", "Class notes live in a separate local key and leave the existing plan alone.")
+    page.click('[data-form="pharmacology-note"] button[type="submit"]')
+    wait_text(page, "Additive state note")
+    page.reload(wait_until="domcontentloaded")
+    visible(page, "#view-today")
+    after_state = page.evaluate(f"() => localStorage.getItem('{KEY}')")
+    after_puberty = page.evaluate(f"() => localStorage.getItem('{PUBERTY_KEY}')")
+    assert after_state == before_state, "existing primary state must be byte-identical after pharmacology writes"
+    assert after_puberty == before_puberty, "the existing puberty notebook must be untouched"
+    saved = stored(page)
+    assert saved["plan"]["actions"][0]["title"] == "Keep this action", saved["plan"]
+    assert saved["completions"]["2026-12-14"] == ["action-keep"], saved["completions"]
+    assert saved["checkins"][0]["did"] == "Existing progress", saved["checkins"]
+    assert saved["face"]["results"][0]["name"] == "Existing sample focus", saved["face"]
+    assert page.evaluate(f"() => JSON.parse(localStorage.getItem('{PHARMACOLOGY_KEY}')).notes.length") == 1
+    print("      primary state, sample photo results and progress stayed byte-identical")
+
+
 @scenario("Anti-Aging checklist and weekly reflection are editable, dated, persistent and deletable")
 def test_habit_dashboard(page, context, errors):
     goto(page)
@@ -2519,15 +2804,21 @@ def test_static(page, context, errors):
             assert token not in files[label], f"network or upload token in {label}: {token}"
 
     # Only the supabase-js CDN, a configured Supabase origin and the curated
-    # puberty reading-list links may appear over http(s). The reading-list links
-    # are navigational only; the network-token checks above still forbid any call.
+    # puberty and pharmacology source links may appear over http(s). The
+    # source links are navigational only; the network-token checks above still
+    # forbid any call.
     configured = re.search(r'url:\s*["\']([^"\']*)["\']', config_text)
     configured_url = (configured.group(1) if configured else "").strip().rstrip("/")
     allowed_urls = {"https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"}
-    starter_block = app_text.split("const PUBERTY_STARTER_RESOURCES = [", 1)[1].split("];", 1)[0]
-    allowed_app_urls = set(re.findall(r"url:\s*['\"]([^'\"]+)['\"]", starter_block))
+    puberty_block = app_text.split("const PUBERTY_STARTER_RESOURCES = [", 1)[1].split("];", 1)[0]
+    allowed_app_urls = set(re.findall(r"url:\s*['\"]([^'\"]+)['\"]", puberty_block))
     assert len(allowed_app_urls) == 5, f"expected 5 curated puberty resource URLs, found {allowed_app_urls}"
     assert all(url.startswith("https://") for url in allowed_app_urls), allowed_app_urls
+    pharmacology_block = app_text.split("const PHARMACOLOGY_STARTER_SOURCES = [", 1)[1].split("];", 1)[0]
+    pharmacology_urls = set(re.findall(r"url:\s*['\"]([^'\"]+)['\"]", pharmacology_block))
+    assert len(pharmacology_urls) == 5, f"expected 5 curated pharmacology source URLs, found {pharmacology_urls}"
+    assert all(url.startswith("https://") for url in pharmacology_urls), pharmacology_urls
+    allowed_app_urls |= pharmacology_urls
     if configured_url:
         allowed_urls.add(configured_url)
     for label, text in files.items():
@@ -2602,6 +2893,9 @@ def main():
                 test_puberty_resources,
                 test_puberty_questions,
                 test_puberty_privacy_export_delete,
+                test_pharmacology_organizer,
+                test_pharmacology_entry_points,
+                test_pharmacology_additive_state,
                 test_habit_dashboard,
                 test_today_puberty_entry,
                 test_habit_entry_points,

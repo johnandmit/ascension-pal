@@ -7,6 +7,7 @@
   const HYGIENE_KEY = 'ascensionPal.hygiene.v1';
   const FASHION_KEY = 'ascensionPal.fashion.v1';
   const PUBERTY_KEY = 'ascensionPal.puberty.v1';
+  const PHARMACOLOGY_KEY = 'ascensionPal.pharmacology.v1';
   const DEMO_NOTE = 'Demo only. Sample data, browser-local, no accounts or model connected.';
   const CLOUD_CONFIGURED = (() => {
     const cfg = window.ASCENSION_SUPABASE || {};
@@ -200,6 +201,60 @@
     { id: 'puberty-resource-who', title: 'Adolescent health', publisher: 'World Health Organization', url: 'https://www.who.int/health-topics/adolescent-health', note: 'Global public-health overview of adolescent development and wellbeing.', read: false },
   ];
 
+  // Pharmacology reference organizer. A class-notes library, a plain-language
+  // glossary and general questions for a clinician. The organizer stores study
+  // notes only: it does not recommend or record doses, schedules, prescriptions,
+  // stacks, self-treatment or private clinical data. Source links are curated,
+  // link-only and never loaded or tracked by this app.
+  const PHARMACOLOGY_NOTE_TITLE_MAX = 100;
+  const PHARMACOLOGY_NOTE_BODY_MAX = 1600;
+  const PHARMACOLOGY_TERM_MAX = 60;
+  const PHARMACOLOGY_DEFINITION_MAX = 320;
+  const PHARMACOLOGY_QUESTION_MAX = 240;
+  const PHARMACOLOGY_QUESTION_NOTE_MAX = 300;
+  const PHARMACOLOGY_PROFESSIONALS = [
+    { value: 'gp', label: 'GP or doctor' },
+    { value: 'pharmacist', label: 'Pharmacist' },
+    { value: 'nurse', label: 'Nurse' },
+    { value: 'specialist', label: 'Specialist clinician' },
+  ];
+  const PHARMACOLOGY_QUESTION_STATUSES = [
+    { value: 'open', label: 'Open' },
+    { value: 'asked', label: 'Asked' },
+    { value: 'answered', label: 'Answered' },
+  ];
+  const PHARMACOLOGY_SCOPE_MESSAGE = 'This organizer keeps general study notes only. It does not record doses, schedules, prescriptions, stacks or self-treatment plans. Remove the dose or personal treatment detail.';
+  const PHARMACOLOGY_SCOPE_PATTERNS = [
+    /\b\d+(?:\.\d+)?\s*(?:mg|mcg|µg|μg|g|ml|l|iu|units?)\b/i,
+    /\b(?:once|twice|three|four)\s+(?:a|per)\s+day\b/i,
+    /\b\d+\s*(?:x|times)\s+(?:a|per)\s+day\b/i,
+    /\bevery\s+\d+\s*(?:hours?|hrs?|h)\b/i,
+    /\b(?:my|the)\s+(?:dose|dosage|prescription|medication|schedule|stack)\b/i,
+    /\b(?:i\s+take|take\s+\d|self[- ]treat|stack(?:ing)?)\b/i,
+    /\bhow\s+(?:much|often)\s+(?:should|do|can)\s+i\s+(?:take|use)\b/i,
+  ];
+  const PHARMACOLOGY_STARTER_TERMS = [
+    { id: 'pharmacology-term-pharmacology', term: 'Pharmacology', definition: 'The study of how medicines and other substances interact with the body.' },
+    { id: 'pharmacology-term-pharmacokinetics', term: 'Pharmacokinetics', definition: 'How a substance moves through the body over time: absorption, distribution, metabolism and excretion.' },
+    { id: 'pharmacology-term-pharmacodynamics', term: 'Pharmacodynamics', definition: 'What a substance does to the body and how its effects are produced.' },
+    { id: 'pharmacology-term-active-ingredient', term: 'Active ingredient', definition: 'The part of a product that is intended to have the effect.' },
+    { id: 'pharmacology-term-excipient', term: 'Excipient', definition: 'An inactive ingredient used to make a medicine stable, absorbable or easier to take.' },
+    { id: 'pharmacology-term-bioavailability', term: 'Bioavailability', definition: 'The proportion of a substance that reaches the bloodstream after it is taken.' },
+    { id: 'pharmacology-term-half-life', term: 'Half-life', definition: 'The time it takes for the amount of a substance in the body to reduce by half.' },
+    { id: 'pharmacology-term-metabolism', term: 'Metabolism', definition: 'The body\'s processing of substances, often in the liver, into forms it can use or remove.' },
+    { id: 'pharmacology-term-adverse-effect', term: 'Adverse effect', definition: 'An unwanted effect that can happen alongside the intended effect of a medicine.' },
+    { id: 'pharmacology-term-contraindication', term: 'Contraindication', definition: 'A situation in which a particular medicine or approach should not be used.' },
+    { id: 'pharmacology-term-tolerance', term: 'Tolerance', definition: 'A reduced response to a substance after repeated exposure.' },
+    { id: 'pharmacology-term-withdrawal', term: 'Withdrawal', definition: 'Effects that can happen when a substance is stopped or reduced after regular use.' },
+  ];
+  const PHARMACOLOGY_STARTER_SOURCES = [
+    { id: 'pharmacology-source-nhs', title: 'Medicines', publisher: 'NHS', url: 'https://www.nhs.uk/medicines/', note: 'Public information on medicines and what to ask a pharmacist.' },
+    { id: 'pharmacology-source-medlineplus', title: 'Drug information', publisher: 'MedlinePlus', url: 'https://medlineplus.gov/druginformation.html', note: 'US National Library of Medicine consumer information on drugs, herbs and supplements.' },
+    { id: 'pharmacology-source-healthnavigator', title: 'Medicines', publisher: 'Health Navigator NZ', url: 'https://www.healthnavigator.org.nz/medicines/', note: 'New Zealand medicines information written for local readers.' },
+    { id: 'pharmacology-source-who', title: 'Medicines', publisher: 'World Health Organization', url: 'https://www.who.int/health-topics/medicines', note: 'Global public-health overview of medicines, access and safety.' },
+    { id: 'pharmacology-source-fda', title: 'Drugs', publisher: 'U.S. Food and Drug Administration', url: 'https://www.fda.gov/drugs', note: 'Regulator information on drug review, safety and approvals.' },
+  ];
+
   const PRIORITY_ACTIONS = {
     skin: { title: 'Gentle evening cleanse', why: 'A small skin routine is easier to repeat than a long one.' },
     hair: { title: 'Wash and condition twice a week', why: 'A simple wash routine keeps hair looking deliberate.' },
@@ -284,6 +339,7 @@
   let hygiene = loadHygiene();
   let fashion = loadFashion();
   let puberty = loadPuberty();
+  let pharmacology = loadPharmacology();
   let currentView = 'today';
   let setupConsent = false;
   let faceFailure = false;
@@ -430,6 +486,16 @@
   function savePuberty() {
     if (!storageOk) return;
     try { localStorage.setItem(PUBERTY_KEY, JSON.stringify(puberty)); }
+    catch (e) {
+      storageOk = false;
+      const warning = $('#storage-warning');
+      if (warning) warning.hidden = false;
+    }
+  }
+
+  function savePharmacology() {
+    if (!storageOk) return;
+    try { localStorage.setItem(PHARMACOLOGY_KEY, JSON.stringify(pharmacology)); }
     catch (e) {
       storageOk = false;
       const warning = $('#storage-warning');
@@ -608,6 +674,9 @@
     if (target === 'anti-aging' || target === 'antiaging' || target === 'habits') {
       if (!state.setup.completed) return;
       focusToolkitSection('habit-dashboard');
+    } else if (target === 'pharmacology' || target === 'pharm') {
+      if (!state.setup.completed) return;
+      focusToolkitSection('pharmacology-toolkit');
     }
   }
 
@@ -729,6 +798,7 @@
       state.setup.step = 4;
       save();
       showView('today');
+      applyDeepLink();
       toast('Setup saved. This demo keeps everything in this browser.');
       return;
     }
@@ -888,6 +958,13 @@
         <h2>Puberty notebook</h2>
         <p class="lede">${pubertyStatusLine()}</p>
         <button class="btn btn-primary btn-block" data-action="open-puberty" data-focus-key="today-puberty" style="margin-top:16px">Open puberty notebook</button>
+      </section>`);
+
+      parts.push(`<section class="card">
+        <p class="meta">Pharmacology toolkit</p>
+        <h2>Pharmacology reference organizer</h2>
+        <p class="lede">${pharmacologyStatusLine()}</p>
+        <button class="btn btn-primary btn-block" data-action="open-pharmacology" data-focus-key="today-pharmacology" style="margin-top:16px">Open pharmacology organizer</button>
       </section>`);
 
       parts.push(`<section class="card">
@@ -1220,7 +1297,7 @@
       parts.push(skincareToolkitHTML());
       parts.push(hygieneToolkitHTML());
       parts.push(fashionToolkitHTML());
-      parts.push(pubertyToolkitHTML(), habitDashboardHTML());
+      parts.push(pubertyToolkitHTML(), pharmacologyToolkitHTML(), habitDashboardHTML());
       host.innerHTML = parts.join('') + '</div>';
       return;
     }
@@ -1271,7 +1348,7 @@
     parts.push(skincareToolkitHTML());
     parts.push(hygieneToolkitHTML());
     parts.push(fashionToolkitHTML());
-    parts.push(pubertyToolkitHTML(), habitDashboardHTML());
+    parts.push(pubertyToolkitHTML(), pharmacologyToolkitHTML(), habitDashboardHTML());
     host.innerHTML = parts.join('') + '</div>';
   }
 
@@ -3559,6 +3636,495 @@
     toast('Question deleted.');
   }
 
+  /* ---------- Pharmacology reference organizer ---------- */
+
+  function clampPharmacologyText(value, max) {
+    return String(value == null ? '' : value).slice(0, max);
+  }
+
+  function pharmacologyScopeIssue(text) {
+    const value = String(text == null ? '' : text);
+    return PHARMACOLOGY_SCOPE_PATTERNS.some((pattern) => pattern.test(value));
+  }
+
+  function defaultPharmacology() {
+    return {
+      version: 1,
+      notes: [],
+      terms: PHARMACOLOGY_STARTER_TERMS.map((term) => ({ ...term })),
+      questions: [],
+    };
+  }
+
+  function normalizePharmacologyNotes(raw) {
+    if (!Array.isArray(raw)) return [];
+    return raw.filter((entry) => entry && typeof entry === 'object')
+      .map((entry, index) => ({
+        id: String(entry.id || `pharmacology-note-${index}`),
+        title: clampPharmacologyText(entry.title, PHARMACOLOGY_NOTE_TITLE_MAX).trim(),
+        body: clampPharmacologyText(entry.body, PHARMACOLOGY_NOTE_BODY_MAX).trim(),
+        createdAt: typeof entry.createdAt === 'string' ? entry.createdAt : '',
+        updatedAt: typeof entry.updatedAt === 'string' ? entry.updatedAt : '',
+      }))
+      .filter((entry) => entry.title && entry.body && !pharmacologyScopeIssue(`${entry.title} ${entry.body}`));
+  }
+
+  function normalizePharmacologyTerms(raw) {
+    if (!Array.isArray(raw)) return defaultPharmacology().terms;
+    return raw.filter((entry) => entry && typeof entry === 'object')
+      .map((entry, index) => ({
+        id: String(entry.id || `pharmacology-term-${index}`),
+        term: clampPharmacologyText(entry.term, PHARMACOLOGY_TERM_MAX).trim(),
+        definition: clampPharmacologyText(entry.definition, PHARMACOLOGY_DEFINITION_MAX).trim(),
+      }))
+      .filter((entry) => entry.term && entry.definition && !pharmacologyScopeIssue(`${entry.term} ${entry.definition}`));
+  }
+
+  function normalizePharmacologyQuestions(raw) {
+    if (!Array.isArray(raw)) return [];
+    return raw.filter((entry) => entry && typeof entry === 'object')
+      .map((entry, index) => ({
+        id: String(entry.id || `pharmacology-question-${index}`),
+        text: clampPharmacologyText(entry.text, PHARMACOLOGY_QUESTION_MAX).trim(),
+        professional: PHARMACOLOGY_PROFESSIONALS.some((person) => person.value === entry.professional) ? entry.professional : 'gp',
+        note: clampPharmacologyText(entry.note, PHARMACOLOGY_QUESTION_NOTE_MAX).trim(),
+        status: PHARMACOLOGY_QUESTION_STATUSES.some((status) => status.value === entry.status) ? entry.status : 'open',
+        createdAt: typeof entry.createdAt === 'string' ? entry.createdAt : '',
+      }))
+      .filter((entry) => entry.text && !pharmacologyScopeIssue(`${entry.text} ${entry.note}`));
+  }
+
+  function loadPharmacology() {
+    const base = defaultPharmacology();
+    if (!storageOk) return base;
+    try {
+      const raw = localStorage.getItem(PHARMACOLOGY_KEY);
+      if (!raw) return base;
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object') return base;
+      return {
+        version: 1,
+        notes: normalizePharmacologyNotes(parsed.notes),
+        terms: normalizePharmacologyTerms(parsed.terms),
+        questions: normalizePharmacologyQuestions(parsed.questions),
+      };
+    } catch (e) { return base; }
+  }
+
+  function pharmacologyProfessionalLabel(value) {
+    return (PHARMACOLOGY_PROFESSIONALS.find((person) => person.value === value) || {}).label || 'GP or doctor';
+  }
+
+  function pharmacologyStatusLabel(value) {
+    return (PHARMACOLOGY_QUESTION_STATUSES.find((status) => status.value === value) || {}).label || 'Open';
+  }
+
+  function pharmacologyStatusLine() {
+    const notes = pharmacology.notes.length;
+    const terms = pharmacology.terms.length;
+    const open = pharmacology.questions.filter((entry) => entry.status === 'open').length;
+    const sources = PHARMACOLOGY_STARTER_SOURCES.length;
+    return `${notes} class note${notes === 1 ? '' : 's'} · ${terms} glossary term${terms === 1 ? '' : 's'} · ${open} open question${open === 1 ? '' : 's'} · ${sources} source link${sources === 1 ? '' : 's'}.`;
+  }
+
+  function pharmacologyError(el, message) {
+    if (!el) return;
+    el.textContent = message;
+    el.hidden = false;
+  }
+
+  function pharmacologyNoteCard(note) {
+    return `<article class="item pharmacology-note" data-note-id="${esc(note.id)}">
+      <div class="item-body">
+        <p class="item-date">${note.updatedAt ? 'Edited class note' : 'Class note'}</p>
+        <p class="item-text"><strong>${esc(note.title)}</strong></p>
+        <p class="item-text" style="white-space:pre-wrap">${esc(note.body)}</p>
+        <details class="skincare-product-edit">
+          <summary>Edit note</summary>
+          <form data-form="pharmacology-note-edit" data-id="${esc(note.id)}" novalidate style="margin-top:12px">
+            <label class="field" style="margin-top:0">
+              <span class="field-label">Note title</span>
+              <input id="pharmacology-edit-title-${esc(note.id)}" name="title" type="text" maxlength="${PHARMACOLOGY_NOTE_TITLE_MAX}" value="${esc(note.title)}" autocomplete="off">
+            </label>
+            <label class="field">
+              <span class="field-label">Class note</span>
+              <textarea id="pharmacology-edit-body-${esc(note.id)}" name="body" maxlength="${PHARMACOLOGY_NOTE_BODY_MAX}">${esc(note.body)}</textarea>
+            </label>
+            <p class="field-error" data-pharmacology-edit-error hidden>Add a title and a note.</p>
+            <button class="btn btn-secondary btn-sm" type="submit" data-focus-key="pharmacology-note-save-${esc(note.id)}" style="margin-top:12px">Save changes</button>
+          </form>
+        </details>
+      </div>
+      <button class="btn btn-text" type="button" data-action="pharmacology-note-remove" data-id="${esc(note.id)}" data-focus-key="pharmacology-note-${esc(note.id)}" aria-label="Delete class note ${esc(note.title)}">Delete</button>
+    </article>`;
+  }
+
+  function pharmacologyNotesHTML() {
+    const notes = pharmacology.notes.slice().sort((a, b) => String(b.updatedAt || b.createdAt).localeCompare(String(a.updatedAt || a.createdAt)));
+    return `<section class="card" id="pharmacology-notes">
+        <div class="section-head"><h2>Class notes library</h2><span class="pill">${notes.length} saved</span></div>
+        <p class="lede">Build a library from your own classes. A title and the ideas you want to revisit are enough.</p>
+        <p class="field-help">Study notes only. Do not enter doses, schedules, prescriptions, stacks or personal health details.</p>
+        <form data-form="pharmacology-note" novalidate style="margin-top:16px">
+          <label class="field" style="margin-top:0">
+            <span class="field-label">Note title</span>
+            <input id="pharm-note-title" name="title" type="text" maxlength="${PHARMACOLOGY_NOTE_TITLE_MAX}" placeholder="e.g. Pharmacokinetics overview" autocomplete="off">
+          </label>
+          <label class="field">
+            <span class="field-label">Class note</span>
+            <textarea id="pharm-note-body" name="body" maxlength="${PHARMACOLOGY_NOTE_BODY_MAX}" placeholder="Write the idea in your own words. No doses, prescriptions or personal health details."></textarea>
+          </label>
+          <p class="field-error" id="pharm-note-error" hidden>Add a title and a note.</p>
+          <button class="btn btn-primary btn-block" type="submit" data-focus-key="pharmacology-note-add" style="margin-top:16px">Save class note</button>
+        </form>
+        ${notes.length
+          ? `<div class="item-list">${notes.map((note) => pharmacologyNoteCard(note)).join('')}</div>`
+          : '<p class="lede" style="margin-top:16px">No class notes yet. Add one above after a lesson.</p>'}
+      </section>`;
+  }
+
+  function pharmacologyTermCard(term) {
+    return `<article class="item pharmacology-term" data-term-id="${esc(term.id)}">
+      <div class="item-body">
+        <p class="item-text"><strong>${esc(term.term)}</strong></p>
+        <p class="item-text">${esc(term.definition)}</p>
+        <details class="skincare-product-edit">
+          <summary>Edit term</summary>
+          <form data-form="pharmacology-term-edit" data-id="${esc(term.id)}" novalidate style="margin-top:12px">
+            <label class="field" style="margin-top:0">
+              <span class="field-label">Term</span>
+              <input id="pharmacology-edit-term-${esc(term.id)}" name="term" type="text" maxlength="${PHARMACOLOGY_TERM_MAX}" value="${esc(term.term)}" autocomplete="off">
+            </label>
+            <label class="field">
+              <span class="field-label">Definition</span>
+              <textarea id="pharmacology-edit-definition-${esc(term.id)}" name="definition" maxlength="${PHARMACOLOGY_DEFINITION_MAX}">${esc(term.definition)}</textarea>
+            </label>
+            <p class="field-error" data-pharmacology-edit-error hidden>Add both a term and a definition.</p>
+            <button class="btn btn-secondary btn-sm" type="submit" data-focus-key="pharmacology-term-save-${esc(term.id)}" style="margin-top:12px">Save term</button>
+          </form>
+        </details>
+      </div>
+      <button class="btn btn-text" type="button" data-action="pharmacology-term-remove" data-id="${esc(term.id)}" data-focus-key="pharmacology-term-${esc(term.id)}" aria-label="Delete glossary term ${esc(term.term)}">Delete</button>
+    </article>`;
+  }
+
+  function pharmacologyGlossaryHTML() {
+    const terms = pharmacology.terms;
+    return `<section class="card" id="pharmacology-glossary">
+        <div class="section-head"><h2>Glossary</h2><span class="pill">${terms.length} term${terms.length === 1 ? '' : 's'}</span></div>
+        <p class="lede">Starter terms in plain language. Edit them to match your class; these are study definitions, not medical advice or a class transcript.</p>
+        <form data-form="pharmacology-term" novalidate style="margin-top:16px">
+          <label class="field" style="margin-top:0">
+            <span class="field-label">Term</span>
+            <input id="pharm-term-name" name="term" type="text" maxlength="${PHARMACOLOGY_TERM_MAX}" placeholder="e.g. Bioavailability" autocomplete="off">
+          </label>
+          <label class="field">
+            <span class="field-label">Plain-language definition</span>
+            <textarea id="pharm-term-definition" name="definition" maxlength="${PHARMACOLOGY_DEFINITION_MAX}" placeholder="Explain the term in your own words; no doses or treatment advice."></textarea>
+          </label>
+          <p class="field-error" id="pharm-term-error" hidden>Add both a term and a definition.</p>
+          <button class="btn btn-primary btn-block" type="submit" data-focus-key="pharmacology-term-add" style="margin-top:16px">Add glossary term</button>
+        </form>
+        ${terms.length
+          ? `<div class="item-list">${terms.map((term) => pharmacologyTermCard(term)).join('')}</div>`
+          : '<p class="lede" style="margin-top:16px">No glossary terms saved. Add your first term above.</p>'}
+      </section>`;
+  }
+
+  function pharmacologySourcesHTML() {
+    return `<section class="card" id="pharmacology-sources">
+        <div class="section-head"><h2>Starting source links</h2><span class="pill">${PHARMACOLOGY_STARTER_SOURCES.length} links</span></div>
+        <p class="lede">Public-health and medicines information from reputable publishers. Each link opens on the publisher's site in a new tab; this app loads nothing from it and adds no trackers.</p>
+        <div class="item-list">
+          ${PHARMACOLOGY_STARTER_SOURCES.map((source) => `<article class="item pharmacology-source" data-source-id="${esc(source.id)}">
+            <div class="item-body">
+              <p class="item-date">${esc(source.publisher)}</p>
+              <p class="item-text"><a href="${esc(source.url)}" target="_blank" rel="noopener noreferrer">${esc(source.title)}</a></p>
+              <p class="item-text">${esc(source.note)}</p>
+            </div>
+          </article>`).join('')}
+        </div>
+      </section>`;
+  }
+
+  function pharmacologyQuestionCard(question) {
+    const pillClass = question.status === 'answered' ? ' pill-ok' : (question.status === 'asked' ? ' pill-warn' : '');
+    return `<article class="item pharmacology-question" data-question-id="${esc(question.id)}">
+      <div class="item-body">
+        <div class="section-head"><p class="item-date">${esc(pharmacologyProfessionalLabel(question.professional))}</p><span class="pill${pillClass}">${esc(pharmacologyStatusLabel(question.status))}</span></div>
+        <p class="item-text"><strong>${esc(question.text)}</strong></p>
+        ${question.note ? `<p class="item-text">${esc(question.note)}</p>` : ''}
+        <label class="field" style="margin-top:12px">
+          <span class="field-label">Status</span>
+          <select data-pharmacology-question-status data-id="${esc(question.id)}">
+            ${PHARMACOLOGY_QUESTION_STATUSES.map((status) => `<option value="${esc(status.value)}"${status.value === question.status ? ' selected' : ''}>${esc(status.label)}</option>`).join('')}
+          </select>
+        </label>
+        <details class="skincare-product-edit">
+          <summary>Edit question</summary>
+          <form data-form="pharmacology-question-edit" data-id="${esc(question.id)}" novalidate style="margin-top:12px">
+            <label class="field" style="margin-top:0">
+              <span class="field-label">Question</span>
+              <textarea id="pharmacology-edit-question-${esc(question.id)}" name="text" maxlength="${PHARMACOLOGY_QUESTION_MAX}">${esc(question.text)}</textarea>
+            </label>
+            <label class="field">
+              <span class="field-label">Who to ask</span>
+              <select id="pharmacology-edit-professional-${esc(question.id)}" name="professional">
+                ${PHARMACOLOGY_PROFESSIONALS.map((person) => `<option value="${esc(person.value)}"${person.value === question.professional ? ' selected' : ''}>${esc(person.label)}</option>`).join('')}
+              </select>
+            </label>
+            <label class="field">
+              <span class="field-label">General context (optional)</span>
+              <textarea id="pharmacology-edit-note-${esc(question.id)}" name="note" maxlength="${PHARMACOLOGY_QUESTION_NOTE_MAX}">${esc(question.note)}</textarea>
+            </label>
+            <p class="field-error" data-pharmacology-edit-error hidden>Add a question before saving.</p>
+            <button class="btn btn-secondary btn-sm" type="submit" data-focus-key="pharmacology-question-save-${esc(question.id)}" style="margin-top:12px">Save question</button>
+          </form>
+        </details>
+      </div>
+      <button class="btn btn-text" type="button" data-action="pharmacology-question-remove" data-id="${esc(question.id)}" data-focus-key="pharmacology-question-${esc(question.id)}" aria-label="Delete question">Delete</button>
+    </article>`;
+  }
+
+  function pharmacologyQuestionsHTML() {
+    const questions = pharmacology.questions;
+    const open = questions.filter((entry) => entry.status === 'open').length;
+    return `<section class="card" id="pharmacology-questions">
+        <div class="section-head"><h2>Questions for a clinician</h2><span class="pill">${open} open</span></div>
+        <p class="lede">Keep general questions to ask a GP, pharmacist or nurse. This organizer stores the question only; it does not answer it, diagnose anything or recommend treatment.</p>
+        <p class="field-help">General questions only. Do not enter personal health details, doses, prescriptions or a treatment plan.</p>
+        <form data-form="pharmacology-question" novalidate style="margin-top:16px">
+          <label class="field" style="margin-top:0">
+            <span class="field-label">Your question</span>
+            <textarea id="pharm-question-text" name="text" maxlength="${PHARMACOLOGY_QUESTION_MAX}" placeholder="e.g. How are medicines reviewed before they are made available?"></textarea>
+          </label>
+          <label class="field">
+            <span class="field-label">Who to ask</span>
+            <select id="pharm-question-professional" name="professional">
+              ${PHARMACOLOGY_PROFESSIONALS.map((person) => `<option value="${esc(person.value)}">${esc(person.label)}</option>`).join('')}
+            </select>
+          </label>
+          <label class="field">
+            <span class="field-label">General context (optional)</span>
+            <textarea id="pharm-question-note" name="note" maxlength="${PHARMACOLOGY_QUESTION_NOTE_MAX}" placeholder="e.g. I want to understand the general process, not ask about treatment."></textarea>
+          </label>
+          <p class="field-error" id="pharm-question-error" hidden>Add a question before saving.</p>
+          <button class="btn btn-primary btn-block" type="submit" data-focus-key="pharmacology-question-add" style="margin-top:16px">Add question</button>
+        </form>
+        ${questions.length
+          ? `<div class="item-list">${questions.map((question) => pharmacologyQuestionCard(question)).join('')}</div>`
+          : '<p class="lede" style="margin-top:16px">No questions saved yet. Add one above before your next appointment.</p>'}
+      </section>`;
+  }
+
+  function pharmacologyToolkitHTML() {
+    return `<section id="pharmacology-toolkit" class="stack-lg">
+      <section class="card">
+        <p class="meta">Pharmacology</p>
+        <h2 style="margin-top:8px">Pharmacology reference organizer</h2>
+        <p class="lede">A class-notes library, a plain-language glossary with starting source links, and general questions for a clinician. It is a study organizer, not medical advice: it does not prescribe or recommend treatment, and does not record doses, schedules, prescriptions, stacks or private clinical data.</p>
+        <p class="field-help">Saved in this browser only. No account, network call, AI service or external page is loaded. Source links open on the publisher's site in a new tab.</p>
+        ${isUnder18() ? '<p class="fineprint">Under-18 mode: general study reference only. Ask a trusted adult, teacher or clinician about anything that concerns you; this organizer does not give treatment advice.</p>' : ''}
+      </section>
+      ${pharmacologyNotesHTML()}
+      ${pharmacologyGlossaryHTML()}
+      ${pharmacologySourcesHTML()}
+      ${pharmacologyQuestionsHTML()}
+    </section>`;
+  }
+
+  function savePharmacologyNote() {
+    const titleEl = $('#pharm-note-title');
+    const bodyEl = $('#pharm-note-body');
+    const error = $('#pharm-note-error');
+    const title = titleEl ? clampPharmacologyText(titleEl.value, PHARMACOLOGY_NOTE_TITLE_MAX).trim() : '';
+    const body = bodyEl ? clampPharmacologyText(bodyEl.value, PHARMACOLOGY_NOTE_BODY_MAX).trim() : '';
+    if (!title || !body) {
+      pharmacologyError(error, 'Add a title and a note.');
+      if (!title && titleEl) titleEl.focus();
+      else if (bodyEl) bodyEl.focus();
+      return;
+    }
+    if (pharmacologyScopeIssue(`${title} ${body}`)) {
+      pharmacologyError(error, PHARMACOLOGY_SCOPE_MESSAGE);
+      if (bodyEl) bodyEl.focus();
+      return;
+    }
+    pharmacology.notes.push({
+      id: uid('pharmacology-note'),
+      title,
+      body,
+      createdAt: new Date().toISOString(),
+      updatedAt: '',
+    });
+    savePharmacology();
+    renderCurrent();
+    toast('Class note saved in this browser.');
+  }
+
+  function updatePharmacologyNote(form) {
+    const note = pharmacology.notes.find((entry) => entry.id === form.dataset.id);
+    if (!note) return;
+    const titleField = form.elements.namedItem('title');
+    const bodyField = form.elements.namedItem('body');
+    const title = titleField ? clampPharmacologyText(titleField.value, PHARMACOLOGY_NOTE_TITLE_MAX).trim() : '';
+    const body = bodyField ? clampPharmacologyText(bodyField.value, PHARMACOLOGY_NOTE_BODY_MAX).trim() : '';
+    const error = form.querySelector('[data-pharmacology-edit-error]');
+    if (!title || !body) {
+      pharmacologyError(error, 'Add a title and a note.');
+      if (!title && titleField) titleField.focus();
+      else if (bodyField) bodyField.focus();
+      return;
+    }
+    if (pharmacologyScopeIssue(`${title} ${body}`)) {
+      pharmacologyError(error, PHARMACOLOGY_SCOPE_MESSAGE);
+      if (bodyField) bodyField.focus();
+      return;
+    }
+    note.title = title;
+    note.body = body;
+    note.updatedAt = new Date().toISOString();
+    savePharmacology();
+    renderCurrent();
+    toast('Class note updated.');
+  }
+
+  function removePharmacologyNote(id) {
+    pharmacology.notes = pharmacology.notes.filter((entry) => entry.id !== id);
+    savePharmacology();
+    renderCurrent();
+    toast('Class note deleted.');
+  }
+
+  function savePharmacologyTerm() {
+    const termEl = $('#pharm-term-name');
+    const definitionEl = $('#pharm-term-definition');
+    const error = $('#pharm-term-error');
+    const term = termEl ? clampPharmacologyText(termEl.value, PHARMACOLOGY_TERM_MAX).trim() : '';
+    const definition = definitionEl ? clampPharmacologyText(definitionEl.value, PHARMACOLOGY_DEFINITION_MAX).trim() : '';
+    if (!term || !definition) {
+      pharmacologyError(error, 'Add both a term and a definition.');
+      if (!term && termEl) termEl.focus();
+      else if (definitionEl) definitionEl.focus();
+      return;
+    }
+    if (pharmacologyScopeIssue(`${term} ${definition}`)) {
+      pharmacologyError(error, PHARMACOLOGY_SCOPE_MESSAGE);
+      if (definitionEl) definitionEl.focus();
+      return;
+    }
+    pharmacology.terms.push({ id: uid('pharmacology-term'), term, definition });
+    savePharmacology();
+    renderCurrent();
+    toast('Glossary term saved.');
+  }
+
+  function updatePharmacologyTerm(form) {
+    const term = pharmacology.terms.find((entry) => entry.id === form.dataset.id);
+    if (!term) return;
+    const termField = form.elements.namedItem('term');
+    const definitionField = form.elements.namedItem('definition');
+    const nextTerm = termField ? clampPharmacologyText(termField.value, PHARMACOLOGY_TERM_MAX).trim() : '';
+    const nextDefinition = definitionField ? clampPharmacologyText(definitionField.value, PHARMACOLOGY_DEFINITION_MAX).trim() : '';
+    const error = form.querySelector('[data-pharmacology-edit-error]');
+    if (!nextTerm || !nextDefinition) {
+      pharmacologyError(error, 'Add both a term and a definition.');
+      if (!nextTerm && termField) termField.focus();
+      else if (definitionField) definitionField.focus();
+      return;
+    }
+    if (pharmacologyScopeIssue(`${nextTerm} ${nextDefinition}`)) {
+      pharmacologyError(error, PHARMACOLOGY_SCOPE_MESSAGE);
+      if (definitionField) definitionField.focus();
+      return;
+    }
+    term.term = nextTerm;
+    term.definition = nextDefinition;
+    savePharmacology();
+    renderCurrent();
+    toast('Glossary term updated.');
+  }
+
+  function removePharmacologyTerm(id) {
+    pharmacology.terms = pharmacology.terms.filter((entry) => entry.id !== id);
+    savePharmacology();
+    renderCurrent();
+    toast('Glossary term deleted.');
+  }
+
+  function savePharmacologyQuestion() {
+    const textEl = $('#pharm-question-text');
+    const professionalEl = $('#pharm-question-professional');
+    const noteEl = $('#pharm-question-note');
+    const error = $('#pharm-question-error');
+    const text = textEl ? clampPharmacologyText(textEl.value, PHARMACOLOGY_QUESTION_MAX).trim() : '';
+    const note = noteEl ? clampPharmacologyText(noteEl.value, PHARMACOLOGY_QUESTION_NOTE_MAX).trim() : '';
+    if (!text) {
+      pharmacologyError(error, 'Add a question before saving.');
+      if (textEl) textEl.focus();
+      return;
+    }
+    if (pharmacologyScopeIssue(`${text} ${note}`)) {
+      pharmacologyError(error, PHARMACOLOGY_SCOPE_MESSAGE);
+      if (textEl) textEl.focus();
+      return;
+    }
+    pharmacology.questions.push({
+      id: uid('pharmacology-question'),
+      text,
+      professional: professionalEl && PHARMACOLOGY_PROFESSIONALS.some((person) => person.value === professionalEl.value) ? professionalEl.value : 'gp',
+      note,
+      status: 'open',
+      createdAt: new Date().toISOString(),
+    });
+    savePharmacology();
+    renderCurrent();
+    toast('Question saved in this browser.');
+  }
+
+  function updatePharmacologyQuestion(form) {
+    const question = pharmacology.questions.find((entry) => entry.id === form.dataset.id);
+    if (!question) return;
+    const textField = form.elements.namedItem('text');
+    const professionalField = form.elements.namedItem('professional');
+    const noteField = form.elements.namedItem('note');
+    const text = textField ? clampPharmacologyText(textField.value, PHARMACOLOGY_QUESTION_MAX).trim() : '';
+    const note = noteField ? clampPharmacologyText(noteField.value, PHARMACOLOGY_QUESTION_NOTE_MAX).trim() : '';
+    const error = form.querySelector('[data-pharmacology-edit-error]');
+    if (!text) {
+      pharmacologyError(error, 'Add a question before saving.');
+      if (textField) textField.focus();
+      return;
+    }
+    if (pharmacologyScopeIssue(`${text} ${note}`)) {
+      pharmacologyError(error, PHARMACOLOGY_SCOPE_MESSAGE);
+      if (textField) textField.focus();
+      return;
+    }
+    question.text = text;
+    question.professional = professionalField && PHARMACOLOGY_PROFESSIONALS.some((person) => person.value === professionalField.value) ? professionalField.value : 'gp';
+    question.note = note;
+    savePharmacology();
+    renderCurrent();
+    toast('Question updated.');
+  }
+
+  function setPharmacologyQuestionStatus(select) {
+    const question = pharmacology.questions.find((entry) => entry.id === select.dataset.id);
+    if (!question) return;
+    question.status = PHARMACOLOGY_QUESTION_STATUSES.some((status) => status.value === select.value) ? select.value : 'open';
+    savePharmacology();
+    renderCurrent();
+    toast('Question status saved.');
+  }
+
+  function removePharmacologyQuestion(id) {
+    pharmacology.questions = pharmacology.questions.filter((entry) => entry.id !== id);
+    savePharmacology();
+    renderCurrent();
+    toast('Question deleted.');
+  }
+
   /* ---------- Products ---------- */
 
   function renderProducts() {
@@ -3770,6 +4336,7 @@
     }];
     save();
     showView('today');
+    applyDeepLink();
     toast('Sample profile loaded. Every entry is fictional and labelled.');
   }
 
@@ -3997,6 +4564,7 @@
       state,
       hygiene,
       puberty,
+      pharmacology,
     });
     toast('Demo data export started.');
   }
@@ -4017,11 +4585,13 @@
     hygiene = defaultHygiene();
     fashion = defaultFashion();
     puberty = defaultPuberty();
+    pharmacology = defaultPharmacology();
     if (storageOk) {
       try { localStorage.removeItem(KEY); } catch (e) { /* no-op */ }
       try { localStorage.removeItem(HYGIENE_KEY); } catch (e) { /* no-op */ }
       try { localStorage.removeItem(FASHION_KEY); } catch (e) { /* no-op */ }
       try { localStorage.removeItem(PUBERTY_KEY); } catch (e) { /* no-op */ }
+      try { localStorage.removeItem(PHARMACOLOGY_KEY); } catch (e) { /* no-op */ }
     }
     confirmDelete = false;
     setupConsent = false;
@@ -4163,6 +4733,7 @@
           }
         }
       }
+      else if (action === 'open-pharmacology') focusToolkitSection('pharmacology-toolkit');
       else if (action === 'toggle-done') toggleDone(id);
       else if (action === 'plan-confirm') confirmPlan();
       else if (action === 'plan-discard') discardPlan();
@@ -4255,6 +4826,9 @@
       else if (action === 'puberty-term-remove') removePubertyTerm(id);
       else if (action === 'puberty-resource-remove') removePubertyResource(id);
       else if (action === 'puberty-question-remove') removePubertyQuestion(id);
+      else if (action === 'pharmacology-note-remove') removePharmacologyNote(id);
+      else if (action === 'pharmacology-term-remove') removePharmacologyTerm(id);
+      else if (action === 'pharmacology-question-remove') removePharmacologyQuestion(id);
     });
 
     $('#setup-back').addEventListener('click', setupBack);
@@ -4368,6 +4942,24 @@
       } else if (event.target.matches('[data-form="puberty-question-edit"]')) {
         event.preventDefault();
         updatePubertyQuestion(event.target);
+      } else if (event.target.matches('[data-form="pharmacology-note"]')) {
+        event.preventDefault();
+        savePharmacologyNote();
+      } else if (event.target.matches('[data-form="pharmacology-note-edit"]')) {
+        event.preventDefault();
+        updatePharmacologyNote(event.target);
+      } else if (event.target.matches('[data-form="pharmacology-term"]')) {
+        event.preventDefault();
+        savePharmacologyTerm();
+      } else if (event.target.matches('[data-form="pharmacology-term-edit"]')) {
+        event.preventDefault();
+        updatePharmacologyTerm(event.target);
+      } else if (event.target.matches('[data-form="pharmacology-question"]')) {
+        event.preventDefault();
+        savePharmacologyQuestion();
+      } else if (event.target.matches('[data-form="pharmacology-question-edit"]')) {
+        event.preventDefault();
+        updatePharmacologyQuestion(event.target);
       }
     });
 
@@ -4413,6 +5005,11 @@
     });
 
     document.addEventListener('change', (event) => {
+      const status = event.target.closest('[data-pharmacology-question-status]');
+      if (status) setPharmacologyQuestionStatus(status);
+    });
+
+    document.addEventListener('change', (event) => {
       const input = event.target.closest('[data-edit-field]');
       if (!input) return;
       const action = state.plan.actions.find((a) => a.id === input.dataset.editId);
@@ -4442,6 +5039,9 @@
         renderCurrent();
       } else if (event.key === PUBERTY_KEY) {
         puberty = loadPuberty();
+        renderCurrent();
+      } else if (event.key === PHARMACOLOGY_KEY) {
+        pharmacology = loadPharmacology();
         renderCurrent();
       }
     });
