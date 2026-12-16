@@ -9,6 +9,7 @@
   const PUBERTY_KEY = 'ascensionPal.puberty.v1';
   const PHARMACOLOGY_KEY = 'ascensionPal.pharmacology.v1';
   const ENDOCRINOLOGY_KEY = 'ascensionPal.endocrinology.v1';
+  const CHARISMA_KEY = 'ascensionPal.charisma.v1';
   const DEMO_NOTE = 'Demo only. Sample data, browser-local, no accounts or model connected.';
   const CLOUD_CONFIGURED = (() => {
     const cfg = window.ASCENSION_SUPABASE || {};
@@ -374,6 +375,22 @@
     },
   ];
 
+  // NTMaxing & Charisma toolkit. A dated conversation-practice planner, a
+  // private reflection journal and a weekly confidence habit checklist.
+  // Each week's checklist is stored under that week's Monday date, so weeks
+  // never overwrite each other. No course content is copied here; every entry
+  // is the user's own. Nothing is posted, uploaded, scored or shared.
+  const CHARISMA_CONTEXT_MAX = 160;
+  const CHARISMA_OPENER_MAX = 280;
+  const CHARISMA_JOURNAL_MAX = 1200;
+  const CHARISMA_HABITS = [
+    { key: 'greet', label: 'Greeted someone first' },
+    { key: 'question', label: 'Asked an open question and listened to the answer' },
+    { key: 'pace', label: 'Spoke at a steady, clear pace' },
+    { key: 'posture', label: 'Kept an open posture and relaxed eye contact' },
+    { key: 'reflect', label: 'Reflected on one conversation' },
+  ];
+
   const PRIORITY_ACTIONS = {
     skin: { title: 'Gentle evening cleanse', why: 'A small skin routine is easier to repeat than a long one.' },
     hair: { title: 'Wash and condition twice a week', why: 'A simple wash routine keeps hair looking deliberate.' },
@@ -460,6 +477,7 @@
   let puberty = loadPuberty();
   let pharmacology = loadPharmacology();
   let endocrinology = loadEndocrinology();
+  let charisma = loadCharisma();
   let endoFlashIndex = 0;
   let endoFlashRevealed = false;
   let endoTermQuery = '';
@@ -629,6 +647,16 @@
   function saveEndocrinology() {
     if (!storageOk) return;
     try { localStorage.setItem(ENDOCRINOLOGY_KEY, JSON.stringify(endocrinology)); }
+    catch (e) {
+      storageOk = false;
+      const warning = $('#storage-warning');
+      if (warning) warning.hidden = false;
+    }
+  }
+
+  function saveCharisma() {
+    if (!storageOk) return;
+    try { localStorage.setItem(CHARISMA_KEY, JSON.stringify(charisma)); }
     catch (e) {
       storageOk = false;
       const warning = $('#storage-warning');
@@ -813,6 +841,9 @@
     } else if (target === 'endocrinology' || target === 'endocrine' || target === 'endo') {
       if (!state.setup.completed) return;
       focusToolkitSection('endocrinology-toolkit');
+    } else if (target === 'charisma' || target === 'ntmaxing' || target === 'ntmaxing-charisma') {
+      if (!state.setup.completed) return;
+      focusToolkitSection('charisma-toolkit');
     }
   }
 
@@ -1052,6 +1083,13 @@
         <div class="section-head"><h2>Your demo setup</h2><span class="pill${state.sampleProfile ? ' pill-warn' : ''}">${state.sampleProfile ? 'Sample profile' : 'Saved'}</span></div>
         <div class="badge-list badge-grid">${chips.map((c) => `<span class="badge">${c}</span>`).join('')}</div>
         <p class="field-help">Timezone: ${esc(s.timezone)} · Change it in Settings.</p>
+      </section>`);
+
+      parts.push(`<section class="card" id="today-charisma-card">
+        <p class="meta">NTMaxing &amp; Charisma</p>
+        <h2>Conversation practice</h2>
+        <p class="lede">${charismaStatusLine()}</p>
+        <button class="btn btn-primary btn-block" data-action="open-charisma" data-focus-key="today-charisma" style="margin-top:16px">Open charisma toolkit</button>
       </section>`);
 
       parts.push(`<section class="card">
@@ -1440,7 +1478,7 @@
       parts.push(skincareToolkitHTML());
       parts.push(hygieneToolkitHTML());
       parts.push(fashionToolkitHTML());
-      parts.push(pubertyToolkitHTML(), pharmacologyToolkitHTML(), endocrinologyToolkitHTML(), habitDashboardHTML());
+      parts.push(pubertyToolkitHTML(), pharmacologyToolkitHTML(), endocrinologyToolkitHTML(), habitDashboardHTML(), charismaToolkitHTML());
       host.innerHTML = parts.join('') + '</div>';
       return;
     }
@@ -1491,7 +1529,7 @@
     parts.push(skincareToolkitHTML());
     parts.push(hygieneToolkitHTML());
     parts.push(fashionToolkitHTML());
-    parts.push(pubertyToolkitHTML(), pharmacologyToolkitHTML(), endocrinologyToolkitHTML(), habitDashboardHTML());
+    parts.push(pubertyToolkitHTML(), pharmacologyToolkitHTML(), endocrinologyToolkitHTML(), habitDashboardHTML(), charismaToolkitHTML());
     host.innerHTML = parts.join('') + '</div>';
   }
 
@@ -4690,6 +4728,453 @@
     if (empty) empty.hidden = !(query && shown === 0);
   }
 
+  /* ---------- NTMaxing & Charisma toolkit ---------- */
+
+  function clampCharismaText(value, max) {
+    return String(value == null ? '' : value).slice(0, max);
+  }
+
+  function defaultCharisma() {
+    return { version: 1, practice: [], journal: [], weeks: {} };
+  }
+
+  function normalizeCharismaPractice(raw) {
+    if (!Array.isArray(raw)) return [];
+    return raw.filter((entry) => entry && typeof entry === 'object')
+      .map((entry, index) => ({
+        id: String(entry.id || `charisma-practice-${index}`),
+        date: isHabitDate(entry.date) ? entry.date : '',
+        context: clampCharismaText(entry.context, CHARISMA_CONTEXT_MAX).trim(),
+        opener: clampCharismaText(entry.opener, CHARISMA_OPENER_MAX).trim(),
+        done: entry.done === true,
+        createdAt: typeof entry.createdAt === 'string' ? entry.createdAt : '',
+        updatedAt: typeof entry.updatedAt === 'string' ? entry.updatedAt : '',
+      }))
+      .filter((entry) => entry.date && entry.context && entry.opener);
+  }
+
+  function normalizeCharismaJournal(raw) {
+    if (!Array.isArray(raw)) return [];
+    return raw.filter((entry) => entry && typeof entry === 'object')
+      .map((entry, index) => ({
+        id: String(entry.id || `charisma-journal-${index}`),
+        date: isHabitDate(entry.date) ? entry.date : '',
+        text: clampCharismaText(entry.text, CHARISMA_JOURNAL_MAX).trim(),
+        createdAt: typeof entry.createdAt === 'string' ? entry.createdAt : '',
+        updatedAt: typeof entry.updatedAt === 'string' ? entry.updatedAt : '',
+      }))
+      .filter((entry) => entry.date && entry.text);
+  }
+
+  function normalizeCharismaWeeks(raw) {
+    const weeks = {};
+    if (!raw || typeof raw !== 'object') return weeks;
+    for (const [date, entry] of Object.entries(raw)) {
+      if (!isHabitDate(date) || habitWeek(date) !== date || !entry || typeof entry !== 'object') continue;
+      const ticks = {};
+      for (const habit of CHARISMA_HABITS) ticks[habit.key] = entry[habit.key] === true;
+      if (CHARISMA_HABITS.some((habit) => ticks[habit.key])) weeks[date] = ticks;
+    }
+    return weeks;
+  }
+
+  function loadCharisma() {
+    const base = defaultCharisma();
+    if (!storageOk) return base;
+    try {
+      const raw = localStorage.getItem(CHARISMA_KEY);
+      if (!raw) return base;
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object') return base;
+      return {
+        version: 1,
+        practice: normalizeCharismaPractice(parsed.practice),
+        journal: normalizeCharismaJournal(parsed.journal),
+        weeks: normalizeCharismaWeeks(parsed.weeks),
+      };
+    } catch (e) { return base; }
+  }
+
+  function sortedCharismaPractice() {
+    return charisma.practice.slice().sort((a, b) => b.date.localeCompare(a.date)
+      || String(b.createdAt).localeCompare(String(a.createdAt)));
+  }
+
+  function sortedCharismaJournal() {
+    return charisma.journal.slice().sort((a, b) => b.date.localeCompare(a.date)
+      || String(b.createdAt).localeCompare(String(a.createdAt)));
+  }
+
+  function charismaNextPractice() {
+    const open = charisma.practice.filter((entry) => !entry.done);
+    if (!open.length) return null;
+    const today = todayISO();
+    const upcoming = open.filter((entry) => entry.date >= today)
+      .sort((a, b) => a.date.localeCompare(b.date));
+    return upcoming[0] || open.slice().sort((a, b) => b.date.localeCompare(a.date))[0];
+  }
+
+  function charismaStatusLine() {
+    const practice = charisma.practice.length;
+    const done = charisma.practice.filter((entry) => entry.done).length;
+    const journal = charisma.journal.length;
+    const weeks = Object.keys(charisma.weeks).length;
+    const next = charismaNextPractice();
+    const nextBit = next ? ` Next up: ${esc(next.context)} (${esc(formatShort(next.date))}).` : '';
+    return `${practice} conversation practice${practice === 1 ? '' : 's'} (${done} done) · ${journal} journal entr${journal === 1 ? 'y' : 'ies'} · ${weeks} weekly checklist${weeks === 1 ? '' : 's'} saved.${nextBit}`;
+  }
+
+  function charismaPracticeEntryHTML(entry) {
+    return `<article class="item charisma-practice" data-practice-id="${esc(entry.id)}">
+      <div class="item-body">
+        <div class="section-head">
+          <p class="item-date">${esc(formatLong(entry.date))}</p>
+          <span class="pill${entry.done ? ' pill-ok' : ''}">${entry.done ? 'Done' : 'Planned'}</span>
+        </div>
+        <p class="item-text"><strong>Context:</strong> ${esc(entry.context)}</p>
+        <p class="item-text"><strong>Respectful opener:</strong> ${esc(entry.opener)}</p>
+        <div class="chip-row" style="margin-top:12px">
+          <button class="btn btn-secondary btn-sm" type="button" data-action="charisma-practice-done" data-id="${esc(entry.id)}" data-focus-key="charisma-practice-done-${esc(entry.id)}" aria-pressed="${entry.done}">${entry.done ? 'Done — undo' : 'Mark done'}</button>
+        </div>
+        <details class="skincare-product-edit">
+          <summary>Edit practice</summary>
+          <form data-form="charisma-practice-edit" data-id="${esc(entry.id)}" novalidate style="margin-top:12px">
+            <label class="field" style="margin-top:0">
+              <span class="field-label">Date</span>
+              <input id="charisma-practice-edit-date-${esc(entry.id)}" name="date" type="date" value="${esc(entry.date)}" required>
+            </label>
+            <label class="field">
+              <span class="field-label">Context</span>
+              <input id="charisma-practice-edit-context-${esc(entry.id)}" name="context" type="text" maxlength="${CHARISMA_CONTEXT_MAX}" value="${esc(entry.context)}" autocomplete="off">
+            </label>
+            <label class="field">
+              <span class="field-label">Respectful opener</span>
+              <textarea id="charisma-practice-edit-opener-${esc(entry.id)}" name="opener" maxlength="${CHARISMA_OPENER_MAX}">${esc(entry.opener)}</textarea>
+            </label>
+            <p class="field-error" data-charisma-edit-error hidden>Add a date, context and respectful opener before saving.</p>
+            <button class="btn btn-secondary btn-sm" type="submit" data-focus-key="charisma-practice-save-${esc(entry.id)}" style="margin-top:12px">Save practice</button>
+          </form>
+        </details>
+      </div>
+      <button class="btn btn-text" type="button" data-action="charisma-practice-remove" data-id="${esc(entry.id)}" data-focus-key="charisma-practice-remove-${esc(entry.id)}" aria-label="Delete practice for ${esc(entry.date)}">Delete</button>
+    </article>`;
+  }
+
+  function charismaPracticeHTML() {
+    const entries = sortedCharismaPractice();
+    return `<section class="card" id="charisma-practice" aria-labelledby="charisma-practice-heading">
+        <div class="section-head"><h2 id="charisma-practice-heading">Conversation practice</h2><span class="pill">${entries.length} saved</span></div>
+        <p class="lede">Plan one low-pressure conversation at a time. Note the context, write a respectful opener you could actually say, then mark it done once you have tried it.</p>
+        <form data-form="charisma-practice" novalidate class="stack" style="margin-top:16px">
+          <label class="field" style="margin-top:0">
+            <span class="field-label">Practice date</span>
+            <input id="charisma-practice-date" name="date" type="date" value="${esc(todayISO())}" required>
+          </label>
+          <label class="field">
+            <span class="field-label">Context</span>
+            <input id="charisma-practice-context" name="context" type="text" maxlength="${CHARISMA_CONTEXT_MAX}" placeholder="e.g. Lunch queue with a classmate" autocomplete="off">
+          </label>
+          <label class="field">
+            <span class="field-label">Respectful opener</span>
+            <textarea id="charisma-practice-opener" name="opener" maxlength="${CHARISMA_OPENER_MAX}" placeholder="e.g. Hi, I'm Sam — how's your week going?"></textarea>
+          </label>
+          <p class="field-help">Friendly, brief and easy to decline. Do not comment on someone's body or appearance.</p>
+          <p class="field-error" id="charisma-practice-error" hidden>Add a date, context and respectful opener before saving.</p>
+          <button class="btn btn-primary btn-block" type="submit" data-focus-key="charisma-practice-add" style="margin-top:8px">Save practice</button>
+        </form>
+        ${entries.length
+          ? `<div class="item-list">${entries.map((entry) => charismaPracticeEntryHTML(entry)).join('')}</div>`
+          : '<p class="lede" style="margin-top:16px">No conversation practice saved yet. Add a date, context and respectful opener above, then mark it done after you try it.</p>'}
+      </section>`;
+  }
+
+  function charismaJournalEntryHTML(entry) {
+    return `<article class="item charisma-journal" data-journal-id="${esc(entry.id)}">
+      <div class="item-body">
+        <p class="item-date">${esc(formatLong(entry.date))}</p>
+        <p class="item-text" style="white-space:pre-wrap">${esc(entry.text)}</p>
+        <details class="skincare-product-edit">
+          <summary>Edit reflection</summary>
+          <form data-form="charisma-journal-edit" data-id="${esc(entry.id)}" novalidate style="margin-top:12px">
+            <label class="field" style="margin-top:0">
+              <span class="field-label">Date</span>
+              <input id="charisma-journal-edit-date-${esc(entry.id)}" name="date" type="date" value="${esc(entry.date)}" required>
+            </label>
+            <label class="field">
+              <span class="field-label">Reflection</span>
+              <textarea id="charisma-journal-edit-text-${esc(entry.id)}" name="text" maxlength="${CHARISMA_JOURNAL_MAX}">${esc(entry.text)}</textarea>
+            </label>
+            <p class="field-error" data-charisma-journal-edit-error hidden>Add a date and reflection before saving.</p>
+            <button class="btn btn-secondary btn-sm" type="submit" data-focus-key="charisma-journal-save-${esc(entry.id)}" style="margin-top:12px">Save reflection</button>
+          </form>
+        </details>
+      </div>
+      <button class="btn btn-text" type="button" data-action="charisma-journal-remove" data-id="${esc(entry.id)}" data-focus-key="charisma-journal-remove-${esc(entry.id)}" aria-label="Delete reflection for ${esc(entry.date)}">Delete</button>
+    </article>`;
+  }
+
+  function charismaJournalHTML() {
+    const entries = sortedCharismaJournal();
+    return `<section class="card" id="charisma-journal" aria-labelledby="charisma-journal-heading">
+        <div class="section-head"><h2 id="charisma-journal-heading">Private reflection journal</h2><span class="pill">${entries.length} ${entries.length === 1 ? 'entry' : 'entries'}</span></div>
+        <p class="lede">Write a dated reflection after a conversation or social moment: what you tried, what landed and what you would do differently.</p>
+        <p class="field-help">Private to this browser. Nothing here is posted, published or sent anywhere.</p>
+        <form data-form="charisma-journal" novalidate class="stack" style="margin-top:16px">
+          <label class="field" style="margin-top:0">
+            <span class="field-label">Reflection date</span>
+            <input id="charisma-journal-date" name="date" type="date" value="${esc(todayISO())}" required>
+          </label>
+          <label class="field">
+            <span class="field-label">Reflection</span>
+            <textarea id="charisma-journal-text" name="text" maxlength="${CHARISMA_JOURNAL_MAX}" placeholder="e.g. I opened with a simple question and let them finish before I spoke."></textarea>
+          </label>
+          <p class="field-error" id="charisma-journal-error" hidden>Add a date and reflection before saving.</p>
+          <button class="btn btn-primary btn-block" type="submit" data-focus-key="charisma-journal-add" style="margin-top:8px">Save reflection</button>
+        </form>
+        ${entries.length
+          ? `<div class="item-list">${entries.map((entry) => charismaJournalEntryHTML(entry)).join('')}</div>`
+          : '<p class="lede" style="margin-top:16px">No reflections saved yet. Add a dated entry after a conversation or social moment — only you can see it in this browser.</p>'}
+      </section>`;
+  }
+
+  function charismaWeekTicks(week) {
+    return charisma.weeks[week] || {};
+  }
+
+  function charismaWeekMeta(week) {
+    const label = $('#charisma-week-label');
+    if (label) label.textContent = `Showing week of ${formatLong(week)}.`;
+    const pill = $('#charisma-week-pill');
+    if (pill) pill.textContent = `Week of ${formatShort(week)}`;
+  }
+
+  function charismaWeekHistoryHTML() {
+    const weeks = Object.keys(charisma.weeks).sort().reverse();
+    if (!weeks.length) return '<p class="field-help">No weekly checklists saved yet.</p>';
+    return weeks.map((week) => {
+      const ticks = charismaWeekTicks(week);
+      const ticked = CHARISMA_HABITS.filter((habit) => ticks[habit.key]);
+      return `<div class="card-soft stack">
+        <div class="section-head"><strong>Week of ${esc(formatShort(week))}</strong><span class="pill">${ticked.length} of ${CHARISMA_HABITS.length}</span></div>
+        <p class="item-text">${esc(ticked.map((habit) => habit.label).join(' · '))}</p>
+        <button class="btn btn-secondary btn-sm" type="button" data-action="charisma-week-open" data-id="${esc(week)}" data-focus-key="charisma-week-open-${esc(week)}">Open week</button>
+      </div>`;
+    }).join('');
+  }
+
+  function charismaHabitsHTML() {
+    const today = todayISO();
+    const week = habitWeek(today);
+    const ticks = charismaWeekTicks(week);
+    return `<section class="card" id="charisma-habits" aria-labelledby="charisma-habits-heading">
+        <div class="section-head"><h2 id="charisma-habits-heading">Weekly confidence checklist</h2><span class="pill" id="charisma-week-pill">Week of ${esc(formatShort(week))}</span></div>
+        <p class="lede">Tick the confidence habits you practised this week. Each week is stored separately, so a new week never overwrites an older one.</p>
+        <form data-form="charisma-week" novalidate class="stack" style="margin-top:16px">
+          <label class="field" style="margin-top:0">
+            <span class="field-label">Pick a date in the week</span>
+            <input id="charisma-week-date" name="date" type="date" value="${esc(today)}" max="${esc(today)}" required>
+          </label>
+          <p class="field-help" id="charisma-week-label">Showing week of ${esc(formatLong(week))}.</p>
+          <div class="stack" style="gap:8px">
+            ${CHARISMA_HABITS.map((habit) => `<label class="check-row" style="margin-top:0"><input id="charisma-habit-${esc(habit.key)}" type="checkbox" name="${esc(habit.key)}" data-charisma-habit="${esc(habit.key)}"${ticks[habit.key] ? ' checked' : ''}><span>${esc(habit.label)}</span></label>`).join('')}
+          </div>
+          <button class="btn btn-primary btn-block" type="submit" data-focus-key="charisma-week-save">Save weekly checklist</button>
+        </form>
+        <h3 style="margin-top:24px">Saved weeks</h3>
+        <div class="stack" id="charisma-week-history" aria-live="polite">${charismaWeekHistoryHTML()}</div>
+      </section>`;
+  }
+
+  function charismaToolkitHTML() {
+    return `<section id="charisma-toolkit" class="stack-lg" aria-labelledby="charisma-heading">
+      <section class="card">
+        <p class="meta">NTMaxing &amp; Charisma</p>
+        <h2 id="charisma-heading" style="margin-top:8px">Conversation practice and confidence toolkit</h2>
+        <p class="lede">Plan a dated conversation practice with a respectful opener, keep a private reflection journal, and tick a weekly confidence habit checklist. Everything stays in this browser; nothing is posted, scored or shared.</p>
+        <p class="field-help">Saved in this browser only. No account, network call, AI service or external page is loaded. Your existing goals, photos and progress stay where they are.</p>
+        ${isUnder18() ? '<p class="fineprint">Under-18 mode: practise respectful, low-pressure conversation and keep anything uncomfortable out of the journal. Ask a trusted adult if something worries you.</p>' : ''}
+      </section>
+      ${charismaPracticeHTML()}
+      ${charismaJournalHTML()}
+      ${charismaHabitsHTML()}
+    </section>`;
+  }
+
+  function selectCharismaWeek(form, date) {
+    if (!isHabitDate(date) || date > todayISO()) return;
+    const week = habitWeek(date);
+    const fields = form.elements;
+    const dateField = fields.namedItem('date');
+    if (dateField) dateField.value = week;
+    const ticks = charismaWeekTicks(week);
+    for (const habit of CHARISMA_HABITS) {
+      const box = fields.namedItem(habit.key);
+      if (box) box.checked = ticks[habit.key] === true;
+    }
+    charismaWeekMeta(week);
+  }
+
+  function saveCharismaPractice() {
+    const dateEl = $('#charisma-practice-date');
+    const contextEl = $('#charisma-practice-context');
+    const openerEl = $('#charisma-practice-opener');
+    const error = $('#charisma-practice-error');
+    const date = dateEl ? dateEl.value : '';
+    const context = contextEl ? clampCharismaText(contextEl.value, CHARISMA_CONTEXT_MAX).trim() : '';
+    const opener = openerEl ? clampCharismaText(openerEl.value, CHARISMA_OPENER_MAX).trim() : '';
+    if (!isHabitDate(date) || !context || !opener) {
+      if (error) {
+        error.textContent = 'Add a date, context and respectful opener before saving.';
+        error.hidden = false;
+      }
+      if (!isHabitDate(date) && dateEl) dateEl.focus();
+      else if (!context && contextEl) contextEl.focus();
+      else if (openerEl) openerEl.focus();
+      return;
+    }
+    charisma.practice.push({
+      id: uid('charisma-practice'),
+      date,
+      context,
+      opener,
+      done: false,
+      createdAt: new Date().toISOString(),
+      updatedAt: '',
+    });
+    saveCharisma();
+    renderCurrent();
+    toast('Conversation practice saved in this browser.');
+  }
+
+  function updateCharismaPractice(form) {
+    const entry = charisma.practice.find((item) => item.id === form.dataset.id);
+    if (!entry) return;
+    const dateField = form.elements.namedItem('date');
+    const contextField = form.elements.namedItem('context');
+    const openerField = form.elements.namedItem('opener');
+    const date = dateField ? dateField.value : '';
+    const context = contextField ? clampCharismaText(contextField.value, CHARISMA_CONTEXT_MAX).trim() : '';
+    const opener = openerField ? clampCharismaText(openerField.value, CHARISMA_OPENER_MAX).trim() : '';
+    const error = form.querySelector('[data-charisma-edit-error]');
+    if (!isHabitDate(date) || !context || !opener) {
+      if (error) {
+        error.textContent = 'Add a date, context and respectful opener before saving.';
+        error.hidden = false;
+      }
+      if (!isHabitDate(date) && dateField) dateField.focus();
+      else if (!context && contextField) contextField.focus();
+      else if (openerField) openerField.focus();
+      return;
+    }
+    entry.date = date;
+    entry.context = context;
+    entry.opener = opener;
+    entry.updatedAt = new Date().toISOString();
+    saveCharisma();
+    renderCurrent();
+    toast('Conversation practice updated.');
+  }
+
+  function toggleCharismaPracticeDone(id) {
+    const entry = charisma.practice.find((item) => item.id === id);
+    if (!entry) return;
+    entry.done = !entry.done;
+    entry.updatedAt = new Date().toISOString();
+    saveCharisma();
+    renderCurrent();
+    toast(entry.done ? 'Practice marked done.' : 'Practice marked not done yet.');
+  }
+
+  function removeCharismaPractice(id) {
+    charisma.practice = charisma.practice.filter((entry) => entry.id !== id);
+    saveCharisma();
+    renderCurrent();
+    toast('Conversation practice deleted.');
+  }
+
+  function saveCharismaJournal() {
+    const dateEl = $('#charisma-journal-date');
+    const textEl = $('#charisma-journal-text');
+    const error = $('#charisma-journal-error');
+    const date = dateEl ? dateEl.value : '';
+    const text = textEl ? clampCharismaText(textEl.value, CHARISMA_JOURNAL_MAX).trim() : '';
+    if (!isHabitDate(date) || !text) {
+      if (error) {
+        error.textContent = 'Add a date and reflection before saving.';
+        error.hidden = false;
+      }
+      if (!isHabitDate(date) && dateEl) dateEl.focus();
+      else if (textEl) textEl.focus();
+      return;
+    }
+    charisma.journal.push({
+      id: uid('charisma-journal'),
+      date,
+      text,
+      createdAt: new Date().toISOString(),
+      updatedAt: '',
+    });
+    saveCharisma();
+    renderCurrent();
+    toast('Reflection saved privately in this browser.');
+  }
+
+  function updateCharismaJournal(form) {
+    const entry = charisma.journal.find((item) => item.id === form.dataset.id);
+    if (!entry) return;
+    const dateField = form.elements.namedItem('date');
+    const textField = form.elements.namedItem('text');
+    const date = dateField ? dateField.value : '';
+    const text = textField ? clampCharismaText(textField.value, CHARISMA_JOURNAL_MAX).trim() : '';
+    const error = form.querySelector('[data-charisma-journal-edit-error]');
+    if (!isHabitDate(date) || !text) {
+      if (error) {
+        error.textContent = 'Add a date and reflection before saving.';
+        error.hidden = false;
+      }
+      if (!isHabitDate(date) && dateField) dateField.focus();
+      else if (textField) textField.focus();
+      return;
+    }
+    entry.date = date;
+    entry.text = text;
+    entry.updatedAt = new Date().toISOString();
+    saveCharisma();
+    renderCurrent();
+    toast('Reflection updated.');
+  }
+
+  function removeCharismaJournal(id) {
+    charisma.journal = charisma.journal.filter((entry) => entry.id !== id);
+    saveCharisma();
+    renderCurrent();
+    toast('Reflection deleted.');
+  }
+
+  function saveCharismaWeek(form) {
+    const dateField = form.elements.namedItem('date');
+    const date = dateField ? dateField.value : '';
+    if (!isHabitDate(date) || date > todayISO()) {
+      toast('Pick a valid date in the current or a past week.');
+      return;
+    }
+    const week = habitWeek(date);
+    const ticks = {};
+    let any = false;
+    for (const habit of CHARISMA_HABITS) {
+      const box = form.elements.namedItem(habit.key);
+      ticks[habit.key] = !!(box && box.checked);
+      if (ticks[habit.key]) any = true;
+    }
+    if (any) charisma.weeks[week] = ticks;
+    else delete charisma.weeks[week];
+    saveCharisma();
+    const history = $('#charisma-week-history');
+    if (history) history.innerHTML = charismaWeekHistoryHTML();
+    charismaWeekMeta(week);
+    toast(any ? 'Weekly confidence checklist saved.' : 'Weekly checklist cleared for that week.');
+  }
+
   /* ---------- Products ---------- */
 
   function renderProducts() {
@@ -5131,6 +5616,7 @@
       puberty,
       pharmacology,
       endocrinology,
+      charisma,
     });
     toast('Demo data export started.');
   }
@@ -5153,6 +5639,7 @@
     puberty = defaultPuberty();
     pharmacology = defaultPharmacology();
     endocrinology = defaultEndocrinology();
+    charisma = defaultCharisma();
     endoFlashIndex = 0;
     endoFlashRevealed = false;
     endoTermQuery = '';
@@ -5163,6 +5650,7 @@
       try { localStorage.removeItem(PUBERTY_KEY); } catch (e) { /* no-op */ }
       try { localStorage.removeItem(PHARMACOLOGY_KEY); } catch (e) { /* no-op */ }
       try { localStorage.removeItem(ENDOCRINOLOGY_KEY); } catch (e) { /* no-op */ }
+      try { localStorage.removeItem(CHARISMA_KEY); } catch (e) { /* no-op */ }
     }
     confirmDelete = false;
     setupConsent = false;
@@ -5306,6 +5794,18 @@
       }
       else if (action === 'open-pharmacology') focusToolkitSection('pharmacology-toolkit');
       else if (action === 'open-endocrinology') focusToolkitSection('endocrinology-toolkit');
+      else if (action === 'open-charisma') focusToolkitSection('charisma-toolkit');
+      else if (action === 'charisma-practice-done') toggleCharismaPracticeDone(id);
+      else if (action === 'charisma-practice-remove') removeCharismaPractice(id);
+      else if (action === 'charisma-journal-remove') removeCharismaJournal(id);
+      else if (action === 'charisma-week-open') {
+        const form = $('[data-form="charisma-week"]');
+        if (form) {
+          selectCharismaWeek(form, id);
+          const dateField = form.elements.namedItem('date');
+          if (dateField) dateField.focus();
+        }
+      }
       else if (action === 'endo-card-reveal') {
         endoFlashRevealed = !endoFlashRevealed;
         renderCurrent();
@@ -5564,6 +6064,21 @@
       } else if (event.target.matches('[data-form="endocrinology-question-edit"]')) {
         event.preventDefault();
         updateEndocrinologyQuestion(event.target);
+      } else if (event.target.matches('[data-form="charisma-practice"]')) {
+        event.preventDefault();
+        saveCharismaPractice();
+      } else if (event.target.matches('[data-form="charisma-practice-edit"]')) {
+        event.preventDefault();
+        updateCharismaPractice(event.target);
+      } else if (event.target.matches('[data-form="charisma-journal"]')) {
+        event.preventDefault();
+        saveCharismaJournal();
+      } else if (event.target.matches('[data-form="charisma-journal-edit"]')) {
+        event.preventDefault();
+        updateCharismaJournal(event.target);
+      } else if (event.target.matches('[data-form="charisma-week"]')) {
+        event.preventDefault();
+        saveCharismaWeek(event.target);
       }
     });
 
@@ -5625,6 +6140,18 @@
     });
 
     document.addEventListener('change', (event) => {
+      if (event.target.id === 'charisma-week-date') {
+        selectCharismaWeek(event.target.form, event.target.value);
+        return;
+      }
+      const habit = event.target.closest('[data-charisma-habit]');
+      if (habit) {
+        const form = habit.closest('form[data-form="charisma-week"]');
+        if (form) saveCharismaWeek(form);
+      }
+    });
+
+    document.addEventListener('change', (event) => {
       const input = event.target.closest('[data-edit-field]');
       if (!input) return;
       const action = state.plan.actions.find((a) => a.id === input.dataset.editId);
@@ -5660,6 +6187,9 @@
         renderCurrent();
       } else if (event.key === ENDOCRINOLOGY_KEY) {
         endocrinology = loadEndocrinology();
+        renderCurrent();
+      } else if (event.key === CHARISMA_KEY) {
+        charisma = loadCharisma();
         renderCurrent();
       }
     });

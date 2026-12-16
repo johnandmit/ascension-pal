@@ -31,6 +31,7 @@ FASHION_KEY = "ascensionPal.fashion.v1"
 PUBERTY_KEY = "ascensionPal.puberty.v1"
 PHARMACOLOGY_KEY = "ascensionPal.pharmacology.v1"
 ENDOCRINOLOGY_KEY = "ascensionPal.endocrinology.v1"
+CHARISMA_KEY = "ascensionPal.charisma.v1"
 RESULTS = []
 
 
@@ -235,6 +236,17 @@ def endocrinology_stored(page):
 def open_endocrinology(page):
     page.click('[data-action="open-endocrinology"]')
     visible(page, "#endocrinology-toolkit")
+
+
+def charisma_stored(page):
+    return page.evaluate(
+        f"() => {{ const raw = localStorage.getItem('{CHARISMA_KEY}'); return raw ? JSON.parse(raw) : null; }}"
+    )
+
+
+def open_charisma(page):
+    page.click('[data-action="open-charisma"]')
+    visible(page, "#charisma-toolkit")
 
 
 def app_today(page):
@@ -2738,6 +2750,366 @@ def test_endocrinology_additive_state(page, context, errors):
     print("      primary state, photo results, progress and the pharmacology key stayed byte-identical; export and delete-all include endocrinology")
 
 
+@scenario("Charisma toolkit: practice, journal and weekly checklist persist and delete")
+def test_charisma_toolkit(page, context, errors):
+    page.set_default_timeout(8000)
+    goto(page)
+    setup(page)
+    visible(page, "#view-today")
+    assert_text(page, "0 conversation practices (0 done) · 0 journal entries · 0 weekly checklists saved.")
+    open_charisma(page)
+    assert page.is_visible("#view-plan")
+    assert_text(page, "Conversation practice and confidence toolkit")
+    assert page.locator("#charisma-toolkit script, #charisma-toolkit iframe, #charisma-toolkit img").count() == 0
+    assert page.locator(".charisma-practice").count() == 0
+    assert page.locator(".charisma-journal").count() == 0
+    assert_text(page, "No conversation practice saved yet")
+    assert_text(page, "No reflections saved yet")
+
+    # Practice: empty refused, create, edit, mark done.
+    page.click('[data-form="charisma-practice"] button[type="submit"]')
+    page.wait_for_timeout(180)
+    assert page.locator("#charisma-practice-error").is_visible(), "empty practice must be refused"
+    assert charisma_stored(page) is None, "refused practice must not be stored"
+    page.fill("#charisma-practice-date", "2025-02-04")
+    page.fill("#charisma-practice-context", "Lunch queue with a classmate")
+    page.fill("#charisma-practice-opener", "Hi, I'm Sam — how's your week going?")
+    page.click('[data-form="charisma-practice"] button[type="submit"]')
+    wait_text(page, "Lunch queue with a classmate")
+    practice_data = charisma_stored(page)["practice"]
+    assert len(practice_data) == 1, practice_data
+    practice = practice_data[0]
+    assert practice["date"] == "2025-02-04" and practice["done"] is False, practice
+    assert practice["updatedAt"] == "", practice
+    assert page.locator(".charisma-practice").count() == 1
+    assert page.locator(".charisma-practice .pill", has_text="Planned").count() == 1
+
+    practice_card = page.locator(f'.charisma-practice[data-practice-id="{practice["id"]}"]')
+    practice_card.locator("summary", has_text="Edit practice").click()
+    practice_card.locator('input[name="date"]').fill("2025-02-05")
+    practice_card.locator('input[name="context"]').fill("Queue at the campus cafe")
+    practice_card.locator('textarea[name="opener"]').fill("Hi, is this seat taken?")
+    practice_card.locator('button[type="submit"]').click()
+    wait_text(page, "Queue at the campus cafe")
+    edited_practice = next(
+        item for item in charisma_stored(page)["practice"] if item["id"] == practice["id"]
+    )
+    assert edited_practice["date"] == "2025-02-05", edited_practice
+    assert edited_practice["context"] == "Queue at the campus cafe", edited_practice
+    assert edited_practice["opener"] == "Hi, is this seat taken?", edited_practice
+    assert edited_practice["updatedAt"], "practice edit must stamp updatedAt"
+
+    page.click(f'[data-action="charisma-practice-done"][data-id="{practice["id"]}"]')
+    page.wait_for_timeout(180)
+    assert charisma_stored(page)["practice"][0]["done"] is True, charisma_stored(page)["practice"]
+    assert page.locator(".charisma-practice .pill", has_text="Done").count() == 1
+    assert page.locator(
+        f'[data-action="charisma-practice-done"][data-id="{practice["id"]}"]'
+    ).get_attribute("aria-pressed") == "true"
+
+    # Journal: empty refused, create, edit.
+    page.click('[data-form="charisma-journal"] button[type="submit"]')
+    page.wait_for_timeout(180)
+    assert page.locator("#charisma-journal-error").is_visible(), "empty reflection must be refused"
+    assert charisma_stored(page)["journal"] == [], "refused reflection must not be stored"
+    page.fill("#charisma-journal-date", "2025-02-06")
+    page.fill("#charisma-journal-text", "I opened with a simple question and let them finish before I spoke.")
+    page.click('[data-form="charisma-journal"] button[type="submit"]')
+    wait_text(page, "let them finish before I spoke")
+    journal_data = charisma_stored(page)["journal"]
+    assert len(journal_data) == 1, journal_data
+    journal = journal_data[0]
+    assert journal["date"] == "2025-02-06", journal
+    assert page.locator(".charisma-journal").count() == 1
+
+    journal_card = page.locator(f'.charisma-journal[data-journal-id="{journal["id"]}"]')
+    journal_card.locator("summary", has_text="Edit reflection").click()
+    journal_card.locator('input[name="date"]').fill("2025-02-07")
+    journal_card.locator('textarea[name="text"]').fill("I asked a follow-up and paused before replying.")
+    journal_card.locator('button[type="submit"]').click()
+    wait_text(page, "I asked a follow-up and paused before replying.")
+    edited_journal = next(
+        item for item in charisma_stored(page)["journal"] if item["id"] == journal["id"]
+    )
+    assert edited_journal["date"] == "2025-02-07", edited_journal
+    assert edited_journal["text"] == "I asked a follow-up and paused before replying.", edited_journal
+    assert edited_journal["updatedAt"], "journal edit must stamp updatedAt"
+
+    # Weekly checklist: two separate weeks never overwrite each other.
+    page.fill("#charisma-week-date", "2025-01-07")
+    page.wait_for_function(
+        "() => document.querySelector('#charisma-week-date').value === '2025-01-06'",
+        timeout=3000,
+    )
+    assert "Showing week of" in page.locator("#charisma-week-label").inner_text()
+    page.check("#charisma-habit-greet")
+    page.wait_for_timeout(200)
+    page.check("#charisma-habit-question")
+    page.wait_for_timeout(200)
+    weeks = charisma_stored(page)["weeks"]
+    assert set(weeks) == {"2025-01-06"}, weeks
+    assert weeks["2025-01-06"]["greet"] is True and weeks["2025-01-06"]["question"] is True, weeks
+    assert weeks["2025-01-06"]["pace"] is False, weeks
+
+    page.fill("#charisma-week-date", "2025-01-14")
+    page.wait_for_function(
+        "() => document.querySelector('#charisma-week-date').value === '2025-01-13'",
+        timeout=3000,
+    )
+    assert page.locator("#charisma-habit-greet").is_checked() is False, "new week must start from its own ticks"
+    page.check("#charisma-habit-pace")
+    page.wait_for_timeout(200)
+    page.click('[data-form="charisma-week"] button[type="submit"]')
+    page.wait_for_timeout(200)
+    weeks = charisma_stored(page)["weeks"]
+    assert set(weeks) == {"2025-01-06", "2025-01-13"}, weeks
+    assert weeks["2025-01-13"]["pace"] is True and weeks["2025-01-13"]["greet"] is False, weeks
+    assert weeks["2025-01-06"]["greet"] is True and weeks["2025-01-06"]["pace"] is False, weeks
+
+    # Reload: Today status, saved entries and both weeks survive.
+    page.reload(wait_until="domcontentloaded")
+    visible(page, "#view-today")
+    assert_text(page, "1 conversation practice (1 done) · 1 journal entry · 2 weekly checklists saved.")
+    open_charisma(page)
+    assert_text(page, "Queue at the campus cafe")
+    assert_text(page, "I asked a follow-up and paused before replying.")
+    assert page.locator("#charisma-week-history .card-soft").count() == 2
+    history = page.locator("#charisma-week-history").inner_text()
+    assert "2 of 5" in history and "1 of 5" in history, history
+    assert "Greeted someone first" in history and "Spoke at a steady, clear pace" in history, history
+    shot_scrolled(page, "38-charisma-toolkit-390.png", "#charisma-practice")
+
+    page.click('[data-action="charisma-week-open"][data-id="2025-01-06"]')
+    page.wait_for_timeout(180)
+    assert page.input_value("#charisma-week-date") == "2025-01-06"
+    assert page.locator("#charisma-habit-greet").is_checked()
+    assert page.locator("#charisma-habit-question").is_checked()
+    assert page.locator("#charisma-habit-pace").is_checked() is False
+    page.click('[data-action="charisma-week-open"][data-id="2025-01-13"]')
+    page.wait_for_timeout(180)
+    assert page.input_value("#charisma-week-date") == "2025-01-13"
+    assert page.locator("#charisma-habit-pace").is_checked()
+    assert page.locator("#charisma-habit-greet").is_checked() is False
+
+    # Delete practice and journal; reload proves deletion stuck while weeks remain.
+    page.click(f'[data-action="charisma-practice-remove"][data-id="{practice["id"]}"]')
+    page.wait_for_timeout(180)
+    assert charisma_stored(page)["practice"] == [], charisma_stored(page)["practice"]
+    assert page.locator(".charisma-practice").count() == 0
+    page.click(f'[data-action="charisma-journal-remove"][data-id="{journal["id"]}"]')
+    page.wait_for_timeout(180)
+    assert charisma_stored(page)["journal"] == [], charisma_stored(page)["journal"]
+    assert page.locator(".charisma-journal").count() == 0
+
+    page.reload(wait_until="domcontentloaded")
+    visible(page, "#view-today")
+    assert_text(page, "0 conversation practices (0 done) · 0 journal entries · 2 weekly checklists saved.")
+    open_charisma(page)
+    assert_text(page, "No conversation practice saved yet")
+    assert_text(page, "No reflections saved yet")
+    assert page.locator("#charisma-week-history .card-soft").count() == 2
+    print("      practice/journal create, edit, done and delete plus two isolated weeks survived reload")
+
+
+@scenario("Charisma toolkit opens from Today and from a cold #charisma link")
+def test_charisma_entry_points(page, context, errors):
+    page.set_default_timeout(8000)
+    goto(page)
+    setup(page)
+    visible(page, "#view-today")
+    assert_text(page, "NTMaxing & Charisma")
+    assert_text(page, "0 conversation practices (0 done) · 0 journal entries · 0 weekly checklists saved.")
+    assert page.locator("#today-charisma-card").is_visible()
+    open_charisma(page)
+    assert page.is_visible("#view-plan")
+    assert page.locator("#charisma-practice-date").is_visible()
+    assert page.locator('.tab[data-view="plan"]').get_attribute("aria-current") == "page"
+    page.wait_for_function(
+        """() => {
+            const r = document.getElementById('charisma-toolkit').getBoundingClientRect();
+            return r.bottom > 0 && r.top < window.innerHeight;
+        }""",
+        timeout=4000,
+    )
+    placement = page.evaluate(
+        """() => {
+            const section = document.getElementById('charisma-toolkit');
+            const r = section.getBoundingClientRect();
+            const heading = section.querySelector('h2').getBoundingClientRect();
+            return {
+                top: Math.round(r.top), height: window.innerHeight, scrollY: Math.round(window.scrollY),
+                headingTop: Math.round(heading.top), headingBottom: Math.round(heading.bottom),
+            };
+        }"""
+    )
+    assert -1 <= placement["top"] < placement["height"], placement
+    assert -1 <= placement["headingTop"] and placement["headingBottom"] <= placement["height"], placement
+    assert placement["scrollY"] > 0, f"charisma toolkit did not scroll into view: {placement}"
+
+    page.goto(BASE + "#charisma", wait_until="domcontentloaded")
+    visible(page, "#charisma-toolkit")
+    assert page.is_visible("#view-plan")
+    assert page.locator(".charisma-practice").count() == 0
+    assert page.locator(".charisma-journal").count() == 0
+    page.reload(wait_until="domcontentloaded")
+    visible(page, "#charisma-toolkit")
+    assert page.is_visible("#view-plan")
+    shot_scrolled(page, "39-charisma-entry-390.png", "#charisma-toolkit")
+
+    # A cold entry without setup must not bypass setup. The labelled sample
+    # profile completes setup and then honours the pending #charisma link.
+    page.evaluate("() => localStorage.clear()")
+    page.reload(wait_until="domcontentloaded")
+    visible(page, "#view-setup")
+    assert page.locator("#charisma-toolkit").count() == 0, "deep link must not bypass setup"
+    page.click("#setup-load-sample")
+    visible(page, "#charisma-toolkit")
+    assert page.is_visible("#view-plan")
+    assert stored(page)["sampleProfile"] is True
+    assert page.locator(".charisma-practice").count() == 0, "sample profile must not invent practice entries"
+    assert charisma_stored(page) is None, "sample profile must leave the charisma key empty"
+    print("      Today button, cold/reload #charisma and setup-respecting sample entry all opened the toolkit")
+
+
+@scenario("Charisma build is additive: existing goals, photos and progress survive")
+def test_charisma_additive_state(page, context, errors):
+    page.set_default_timeout(8000)
+    goto(page)
+    seed_state = {
+        "version": 1,
+        "setup": {
+            "completed": True, "step": 4, "ageBand": "18+", "priorities": ["skin"],
+            "budget": "60", "noCost": False, "city": "Wellington", "minutes": 10,
+            "bestTime": "evening", "timezone": "Pacific/Auckland",
+        },
+        "settings": {"units": "metric", "aiConsent": False},
+        "face": {
+            "results": [{
+                "key": "skin", "name": "Existing sample focus",
+                "visible": "Synthetic sample text kept from before this build.",
+                "why": "It proves existing photo results survived.",
+                "action": "Keep the existing record.",
+                "actionShort": "Keep existing record",
+                "pro": "Ask a pharmacist if needed.", "proType": "Pharmacist",
+            }],
+            "samplePhoto": True, "analysedAt": "2026-12-01T00:00:00.000Z", "skippedAt": None,
+        },
+        "plan": {
+            "status": "confirmed",
+            "actions": [{
+                "id": "action-keep", "title": "Keep this action",
+                "why": "Existing plan must survive the charisma build.",
+                "day": "Mon", "status": "active",
+            }],
+            "createdAt": "2026-12-01T00:00:00.000Z", "confirmedAt": "2026-12-01T00:00:00.000Z",
+        },
+        "completions": {"2026-12-14": ["action-keep"]},
+        "checkins": [{"id": "checkin-keep", "date": "2026-12-14", "did": "Existing progress", "felt": "Saved"}],
+        "sampleProfile": False,
+    }
+    seed_puberty = {
+        "version": 1,
+        "terms": [{"id": "puberty-term-custom", "term": "Custom existing term", "definition": "An existing notebook entry."}],
+        "resources": [],
+        "questions": [],
+    }
+    seed_pharmacology = {
+        "version": 1,
+        "notes": [{"id": "pharm-note-keep", "title": "Existing pharmacology note", "body": "Kept from before this build.", "createdAt": "", "updatedAt": ""}],
+        "terms": [{"id": "pharm-term-keep", "term": "Existing term", "definition": "Kept from before this build."}],
+        "questions": [],
+    }
+    seed_endocrinology = {
+        "version": 1,
+        "terms": [{"id": "endo-term-keep", "term": "Existing endocrine term", "definition": "Kept from before this build."}],
+        "questions": [],
+    }
+    page.evaluate(
+        "([key, state, pkey, puberty, mkey, med, ekey, endo]) => {"
+        " localStorage.setItem(key, JSON.stringify(state));"
+        " localStorage.setItem(pkey, JSON.stringify(puberty));"
+        " localStorage.setItem(mkey, JSON.stringify(med));"
+        " localStorage.setItem(ekey, JSON.stringify(endo)); }",
+        [KEY, seed_state, PUBERTY_KEY, seed_puberty, PHARMACOLOGY_KEY, seed_pharmacology, ENDOCRINOLOGY_KEY, seed_endocrinology],
+    )
+    page.reload(wait_until="domcontentloaded")
+    visible(page, "#view-today")
+    assert_text(page, "Keep this action")
+    page.click('.tab[data-view="face"]')
+    visible(page, "#view-face")
+    assert_text(page, "Existing sample focus")
+    page.click('.tab[data-view="plan"]')
+    visible(page, "#view-plan")
+    assert_text(page, "Keep this action")
+    page.click('.tab[data-view="progress"]')
+    visible(page, "#view-progress")
+    assert_text(page, "Existing progress")
+    page.click('.tab[data-view="today"]')
+    visible(page, "#view-today")
+
+    old_keys = (KEY, PUBERTY_KEY, PHARMACOLOGY_KEY, ENDOCRINOLOGY_KEY)
+    before = {key: page.evaluate("(k) => localStorage.getItem(k)", key) for key in old_keys}
+    open_charisma(page)
+    page.fill("#charisma-practice-date", "2025-03-04")
+    page.fill("#charisma-practice-context", "Additive practice")
+    page.fill("#charisma-practice-opener", "Hi, how's your day going?")
+    page.click('[data-form="charisma-practice"] button[type="submit"]')
+    wait_text(page, "Additive practice")
+    page.fill("#charisma-journal-date", "2025-03-05")
+    page.fill("#charisma-journal-text", "Additive reflection kept in its own key.")
+    page.click('[data-form="charisma-journal"] button[type="submit"]')
+    wait_text(page, "Additive reflection kept in its own key.")
+    page.fill("#charisma-week-date", "2025-03-04")
+    page.wait_for_function(
+        "() => document.querySelector('#charisma-week-date').value === '2025-03-03'",
+        timeout=3000,
+    )
+    page.check("#charisma-habit-reflect")
+    page.wait_for_timeout(200)
+    assert "2025-03-03" in charisma_stored(page)["weeks"], charisma_stored(page)["weeks"]
+
+    page.reload(wait_until="domcontentloaded")
+    visible(page, "#view-today")
+    after = {key: page.evaluate("(k) => localStorage.getItem(k)", key) for key in old_keys}
+    for key in old_keys:
+        assert after[key] == before[key], f"{key} must be byte-identical after charisma writes"
+    saved = stored(page)
+    assert saved["plan"]["actions"][0]["title"] == "Keep this action", saved["plan"]
+    assert saved["completions"]["2026-12-14"] == ["action-keep"], saved["completions"]
+    assert saved["checkins"][0]["did"] == "Existing progress", saved["checkins"]
+    assert saved["face"]["results"][0]["name"] == "Existing sample focus", saved["face"]
+    assert_text(page, "1 conversation practice (0 done) · 1 journal entry · 1 weekly checklist saved.")
+    charisma = charisma_stored(page)
+    assert len(charisma["practice"]) == 1 and len(charisma["journal"]) == 1, charisma
+    assert list(charisma["weeks"]) == ["2025-03-03"], charisma["weeks"]
+
+    page.click("#settings-btn")
+    visible(page, "#view-settings")
+    with page.expect_download() as download_info:
+        page.click('[data-action="export-all"]')
+    download = download_info.value
+    tmp = SHOTS / "exported-charisma-all.json"
+    download.save_as(str(tmp))
+    exported = json.loads(tmp.read_text(encoding="utf-8"))
+    assert len(exported["charisma"]["practice"]) == 1, exported.get("charisma")
+    assert len(exported["charisma"]["journal"]) == 1, exported["charisma"]
+    assert "2025-03-03" in exported["charisma"]["weeks"], exported["charisma"]
+    assert exported["endocrinology"]["terms"][0]["term"] == "Existing endocrine term", exported["endocrinology"]
+    assert exported["state"]["plan"]["actions"][0]["title"] == "Keep this action", exported["state"]["plan"]
+
+    page.click('[data-action="delete-all"]')
+    visible(page, '[data-action="delete-all-confirm"]')
+    page.click('[data-action="delete-all-confirm"]')
+    visible(page, "#view-today")
+    assert_text(page, "Setup unfinished")
+    assert page.evaluate(f"() => localStorage.getItem('{CHARISMA_KEY}')") is None
+    for key in old_keys:
+        assert page.evaluate("(k) => localStorage.getItem(k)", key) is None, f"{key} must be cleared by delete-all"
+    page.reload(wait_until="domcontentloaded")
+    visible(page, "#view-setup")
+    print("      old state, photo results and other toolkits stayed byte-identical; export and delete-all include charisma")
+
+
 @scenario("Anti-Aging checklist and weekly reflection are editable, dated, persistent and deletable")
 def test_habit_dashboard(page, context, errors):
     goto(page)
@@ -3203,6 +3575,9 @@ def main():
                 test_endocrinology_toolkit,
                 test_endocrinology_entry_points,
                 test_endocrinology_additive_state,
+                test_charisma_toolkit,
+                test_charisma_entry_points,
+                test_charisma_additive_state,
                 test_habit_dashboard,
                 test_today_puberty_entry,
                 test_habit_entry_points,
