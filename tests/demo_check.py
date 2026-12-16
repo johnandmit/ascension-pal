@@ -30,6 +30,7 @@ HYGIENE_KEY = "ascensionPal.hygiene.v1"
 FASHION_KEY = "ascensionPal.fashion.v1"
 PUBERTY_KEY = "ascensionPal.puberty.v1"
 PHARMACOLOGY_KEY = "ascensionPal.pharmacology.v1"
+ENDOCRINOLOGY_KEY = "ascensionPal.endocrinology.v1"
 RESULTS = []
 
 
@@ -223,6 +224,17 @@ def pharmacology_stored(page):
 def open_pharmacology(page):
     page.click('[data-action="open-pharmacology"]')
     visible(page, "#pharmacology-toolkit")
+
+
+def endocrinology_stored(page):
+    return page.evaluate(
+        f"() => {{ const raw = localStorage.getItem('{ENDOCRINOLOGY_KEY}'); return raw ? JSON.parse(raw) : null; }}"
+    )
+
+
+def open_endocrinology(page):
+    page.click('[data-action="open-endocrinology"]')
+    visible(page, "#endocrinology-toolkit")
 
 
 def app_today(page):
@@ -2439,6 +2451,293 @@ def test_pharmacology_additive_state(page, context, errors):
     print("      primary state, sample photo results and progress stayed byte-identical")
 
 
+@scenario("Endocrinology toolkit: searchable glossary, sourced flashcards and clinician questions")
+def test_endocrinology_toolkit(page, context, errors):
+    page.set_default_timeout(8000)
+    goto(page)
+    setup(page)
+    visible(page, "#view-today")
+    assert_text(page, "Endocrinology study toolkit")
+    assert_text(page, "12 glossary terms · 10 concept flashcards · 0 open questions · 5 source links.")
+    open_endocrinology(page)
+    assert_text(page, "general physiology")
+    assert_text(page, "not medical advice")
+    assert_text(page, "does not diagnose")
+    assert page.locator("#endocrinology-toolkit script, #endocrinology-toolkit iframe, #endocrinology-toolkit img").count() == 0
+    assert page.locator(".endocrinology-source").count() == 5, page.locator(".endocrinology-source").count()
+    links = page.eval_on_selector_all(
+        "#endocrinology-sources a[href]",
+        "els => els.map(a => ({href: a.href, target: a.target, rel: a.rel}))",
+    )
+    assert len(links) == 5, links
+    assert all(link["href"].startswith("https://") for link in links), links
+    assert all(link["target"] == "_blank" for link in links), links
+    assert all("noopener" in link["rel"] and "noreferrer" in link["rel"] for link in links), links
+    assert page.locator(".endocrinology-term").count() == 12, page.locator(".endocrinology-term").count()
+
+    # Search filters the glossary and keeps the caret in the search field.
+    search = page.locator("#endo-term-search")
+    search.fill("feedback")
+    page.wait_for_timeout(180)
+    assert page.locator(".endocrinology-term:visible").count() == 2, page.locator(".endocrinology-term:visible").count()
+    assert page.evaluate("() => document.activeElement && document.activeElement.id") == "endo-term-search"
+    assert_text(page, "Showing 2 of 12 matching terms.")
+    assert page.locator("#endo-search-empty").is_hidden()
+    search.fill("no such term")
+    page.wait_for_timeout(180)
+    assert page.locator(".endocrinology-term:visible").count() == 0
+    assert page.locator("#endo-search-empty").is_visible()
+    search.fill("")
+    page.wait_for_timeout(180)
+    assert page.locator(".endocrinology-term:visible").count() == 12
+    assert page.locator("#endo-search-empty").is_hidden()
+
+    # Flashcards show the prompt first, reveal on demand and reset when moving.
+    assert_text(page, "Card 1 of 10")
+    first_prompt = page.locator("#endo-card-prompt").inner_text()
+    assert page.locator("#endo-card-answer").count() == 0, "answer must stay out of the DOM before reveal"
+    page.click('[data-action="endo-card-reveal"]')
+    visible(page, "#endo-card-answer")
+    answer = page.locator("#endo-card-answer").inner_text()
+    assert answer.strip(), answer
+    assert page.locator("#endo-card-answer a[href^='https://']").count() == 1, "revealed answer must show its source"
+    page.click('[data-action="endo-card-reveal"]')
+    assert page.locator("#endo-card-answer").count() == 0, "hide-answer must remove the answer"
+    page.click('[data-action="endo-card-next"]')
+    assert page.locator("#endo-card-prompt").inner_text() != first_prompt
+    assert page.locator("#endo-card-answer").count() == 0, "moving cards must reset the reveal"
+    page.click('[data-action="endo-card-prev"]')
+    assert page.locator("#endo-card-prompt").inner_text() == first_prompt
+    assert page.locator("#endo-card-answer").count() == 0
+    assert_text(page, "Card 1 of 10")
+
+    # Questions: empty refused, personal test or treatment content refused.
+    assert page.locator(".endocrinology-question").count() == 0, "question list must start empty"
+    page.click('[data-form="endocrinology-question"] button[type="submit"]')
+    page.wait_for_timeout(180)
+    assert page.locator("#endo-question-error").is_visible(), "empty question must be refused"
+    page.fill("#endo-question-text", "Can you interpret my thyroid test results and tell me what dose to take?")
+    page.click('[data-form="endocrinology-question"] button[type="submit"]')
+    page.wait_for_timeout(180)
+    assert page.locator("#endo-question-error").is_visible(), "personal test or dose content must be refused"
+    assert "does not" in page.locator("#endo-question-error").inner_text().lower()
+    assert page.locator(".endocrinology-question").count() == 0, "refused question must not be stored"
+
+    page.fill("#endo-question-text", "How do negative and positive feedback differ in general?")
+    page.select_option("#endo-question-professional", "specialist")
+    page.fill("#endo-question-note", "General question for a class discussion.")
+    page.click('[data-form="endocrinology-question"] button[type="submit"]')
+    wait_text(page, "How do negative and positive feedback differ in general?")
+    questions = endocrinology_stored(page)["questions"]
+    assert len(questions) == 1, questions
+    question = questions[0]
+    assert question["professional"] == "specialist" and question["status"] == "open", question
+
+    page.select_option(f'[data-endocrinology-question-status][data-id="{question["id"]}"]', "asked")
+    page.wait_for_timeout(220)
+    assert endocrinology_stored(page)["questions"][0]["status"] == "asked", endocrinology_stored(page)["questions"]
+    question_card = page.locator(f'.endocrinology-question[data-question-id="{question["id"]}"]')
+    question_card.locator("summary", has_text="Edit question").click()
+    question_card.locator('textarea[name="text"]').fill("How do hormone receptors create a response in a target cell?")
+    question_card.locator('select[name="professional"]').select_option("gp")
+    question_card.locator('textarea[name="note"]').fill("General physiology question; not about my own health.")
+    question_card.locator('button[type="submit"]').click()
+    wait_text(page, "How do hormone receptors create a response in a target cell?")
+    edited_question = next(entry for entry in endocrinology_stored(page)["questions"] if entry["id"] == question["id"])
+    assert edited_question["professional"] == "gp" and edited_question["status"] == "asked", edited_question
+
+    page.fill("#endo-term-name", "Feedback loop")
+    page.fill("#endo-term-definition", "A cycle where a change triggers a response that adjusts the original change.")
+    page.click('[data-form="endocrinology-term"] button[type="submit"]')
+    wait_text(page, "Feedback loop")
+    terms = endocrinology_stored(page)["terms"]
+    assert len(terms) == 13, terms
+    added_term = next(term for term in terms if term["term"] == "Feedback loop")
+    term_card = page.locator(f'.endocrinology-term[data-term-id="{added_term["id"]}"]')
+    term_card.locator("summary", has_text="Edit term").click()
+    term_card.locator('input[name="term"]').fill("Feedback control")
+    term_card.locator('textarea[name="definition"]').fill("A cycle where a response adjusts the signal that started it.")
+    term_card.locator('button[type="submit"]').click()
+    wait_text(page, "Feedback control")
+    page.click(f'[data-action="endocrinology-term-remove"][data-id="{added_term["id"]}"]')
+    page.wait_for_timeout(180)
+    assert len(endocrinology_stored(page)["terms"]) == 12, endocrinology_stored(page)["terms"]
+
+    page.reload(wait_until="domcontentloaded")
+    visible(page, "#view-today")
+    assert_text(page, "12 glossary terms · 10 concept flashcards · 0 open questions · 5 source links.")
+    open_endocrinology(page)
+    assert_text(page, "How do hormone receptors create a response in a target cell?")
+    assert page.locator(f'[data-endocrinology-question-status][data-id="{question["id"]}"]').input_value() == "asked"
+    assert page.locator(".endocrinology-term").count() == 12
+    shot_scrolled(page, "36-endocrinology-organizer-390.png", "#endocrinology-glossary")
+
+    page.click(f'[data-action="endocrinology-question-remove"][data-id="{question["id"]}"]')
+    page.wait_for_timeout(180)
+    page.reload(wait_until="domcontentloaded")
+    visible(page, "#view-today")
+    assert_text(page, "12 glossary terms · 10 concept flashcards · 0 open questions · 5 source links.")
+    open_endocrinology(page)
+    assert_text(page, "No questions saved yet")
+    assert page.locator(".endocrinology-question").count() == 0, "deleted question must not return"
+    print("      glossary search, flashcard reveal/reset and question CRUD survived reload")
+
+
+@scenario("Endocrinology entry points work from Today and from a cold #endocrinology link")
+def test_endocrinology_entry_points(page, context, errors):
+    page.set_default_timeout(8000)
+    goto(page)
+    setup(page)
+    visible(page, "#view-today")
+    assert_text(page, "Endocrinology study toolkit")
+    page.locator('[data-action="open-endocrinology"]').first.click()
+    visible(page, "#view-plan")
+    visible(page, "#endocrinology-toolkit")
+    assert page.locator("#endo-term-search").is_visible()
+
+    page.goto(BASE + "#endocrinology", wait_until="domcontentloaded")
+    visible(page, "#endocrinology-toolkit")
+    assert page.is_visible("#view-plan")
+    page.reload(wait_until="domcontentloaded")
+    visible(page, "#endocrinology-toolkit")
+    assert page.is_visible("#view-plan")
+    assert page.locator(".endocrinology-term").count() == 12
+    shot_scrolled(page, "37-endocrinology-entry-390.png", "#endocrinology-toolkit")
+
+    # A cold entry without setup must not bypass setup. The labelled sample
+    # profile completes setup and then honours the pending #endocrinology link.
+    page.evaluate("() => localStorage.clear()")
+    page.reload(wait_until="domcontentloaded")
+    visible(page, "#view-setup")
+    assert page.locator("#endocrinology-toolkit").count() == 0, "deep link must not bypass setup"
+    page.click("#setup-load-sample")
+    visible(page, "#endocrinology-toolkit")
+    assert page.is_visible("#view-plan")
+    assert stored(page)["sampleProfile"] is True
+    assert page.locator(".endocrinology-question").count() == 0, "sample profile must not invent questions"
+    assert endocrinology_stored(page) is None, "sample profile must leave new notes empty"
+    print("      Today button, cold/reload #endocrinology and setup-respecting sample entry all opened the toolkit")
+
+
+@scenario("Endocrinology build is additive: existing goals, photos and progress survive")
+def test_endocrinology_additive_state(page, context, errors):
+    page.set_default_timeout(8000)
+    goto(page)
+    seed_state = {
+        "version": 1,
+        "setup": {
+            "completed": True, "step": 4, "ageBand": "18+", "priorities": ["skin"],
+            "budget": "60", "noCost": False, "city": "Wellington", "minutes": 10,
+            "bestTime": "evening", "timezone": "Pacific/Auckland",
+        },
+        "settings": {"units": "metric", "aiConsent": False},
+        "face": {
+            "results": [{
+                "key": "skin", "name": "Existing sample focus",
+                "visible": "Synthetic sample text kept from before this build.",
+                "why": "It proves existing photo results survived.",
+                "action": "Keep the existing record.",
+                "actionShort": "Keep existing record",
+                "pro": "Ask a pharmacist if needed.", "proType": "Pharmacist",
+            }],
+            "samplePhoto": True, "analysedAt": "2026-12-01T00:00:00.000Z", "skippedAt": None,
+        },
+        "plan": {
+            "status": "confirmed",
+            "actions": [{
+                "id": "action-keep", "title": "Keep this action",
+                "why": "Existing plan must survive the endocrinology build.",
+                "day": "Mon", "status": "active",
+            }],
+            "createdAt": "2026-12-01T00:00:00.000Z", "confirmedAt": "2026-12-01T00:00:00.000Z",
+        },
+        "completions": {"2026-12-14": ["action-keep"]},
+        "checkins": [{"id": "checkin-keep", "date": "2026-12-14", "did": "Existing progress", "felt": "Saved"}],
+        "sampleProfile": False,
+    }
+    seed_puberty = {
+        "version": 1,
+        "terms": [{"id": "puberty-term-custom", "term": "Custom existing term", "definition": "An existing notebook entry."}],
+        "resources": [],
+        "questions": [],
+    }
+    seed_pharmacology = {
+        "version": 1,
+        "notes": [{"id": "pharm-note-keep", "title": "Existing pharmacology note", "body": "Kept from before this build.", "createdAt": "", "updatedAt": ""}],
+        "terms": [{"id": "pharm-term-keep", "term": "Existing term", "definition": "Kept from before this build."}],
+        "questions": [],
+    }
+    page.evaluate(
+        "([key, state, pkey, puberty, mkey, med]) => { localStorage.setItem(key, JSON.stringify(state));"
+        " localStorage.setItem(pkey, JSON.stringify(puberty)); localStorage.setItem(mkey, JSON.stringify(med)); }",
+        [KEY, seed_state, PUBERTY_KEY, seed_puberty, PHARMACOLOGY_KEY, seed_pharmacology],
+    )
+    page.reload(wait_until="domcontentloaded")
+    visible(page, "#view-today")
+    assert_text(page, "Keep this action")
+    page.click('.tab[data-view="face"]')
+    visible(page, "#view-face")
+    assert_text(page, "Existing sample focus")
+    page.click('.tab[data-view="plan"]')
+    visible(page, "#view-plan")
+    assert_text(page, "Keep this action")
+    page.click('.tab[data-view="progress"]')
+    visible(page, "#view-progress")
+    assert_text(page, "Existing progress")
+    page.click('.tab[data-view="today"]')
+    visible(page, "#view-today")
+    page.click('[data-action="open-puberty"]')
+    visible(page, "#puberty-toolkit")
+    assert_text(page, "Custom existing term")
+    page.click('.tab[data-view="today"]')
+    visible(page, "#view-today")
+
+    before_state = page.evaluate(f"() => localStorage.getItem('{KEY}')")
+    before_puberty = page.evaluate(f"() => localStorage.getItem('{PUBERTY_KEY}')")
+    before_pharmacology = page.evaluate(f"() => localStorage.getItem('{PHARMACOLOGY_KEY}')")
+    open_endocrinology(page)
+    page.fill("#endo-term-name", "Additive state term")
+    page.fill("#endo-term-definition", "A term saved in the separate endocrinology key.")
+    page.click('[data-form="endocrinology-term"] button[type="submit"]')
+    wait_text(page, "Additive state term")
+    page.fill("#endo-question-text", "How do feedback loops maintain a working range?")
+    page.click('[data-form="endocrinology-question"] button[type="submit"]')
+    wait_text(page, "How do feedback loops maintain a working range?")
+    page.reload(wait_until="domcontentloaded")
+    visible(page, "#view-today")
+    after_state = page.evaluate(f"() => localStorage.getItem('{KEY}')")
+    after_puberty = page.evaluate(f"() => localStorage.getItem('{PUBERTY_KEY}')")
+    after_pharmacology = page.evaluate(f"() => localStorage.getItem('{PHARMACOLOGY_KEY}')")
+    assert after_state == before_state, "existing primary state must be byte-identical after endocrinology writes"
+    assert after_puberty == before_puberty, "the existing puberty notebook must be untouched"
+    assert after_pharmacology == before_pharmacology, "the existing pharmacology organizer must be untouched"
+    saved = stored(page)
+    assert saved["plan"]["actions"][0]["title"] == "Keep this action", saved["plan"]
+    assert saved["completions"]["2026-12-14"] == ["action-keep"], saved["completions"]
+    assert saved["checkins"][0]["did"] == "Existing progress", saved["checkins"]
+    assert saved["face"]["results"][0]["name"] == "Existing sample focus", saved["face"]
+    endo = endocrinology_stored(page)
+    assert len(endo["terms"]) == 13 and len(endo["questions"]) == 1, endo
+
+    page.locator("#settings-btn").click()
+    visible(page, "#view-settings")
+    with page.expect_download() as download_info:
+        page.click('[data-action="export-all"]')
+    download = download_info.value
+    tmp = SHOTS / "exported-endocrinology-all.json"
+    download.save_as(str(tmp))
+    exported = json.loads(tmp.read_text(encoding="utf-8"))
+    assert len(exported["endocrinology"]["terms"]) == 13, exported["endocrinology"]
+    assert len(exported["endocrinology"]["questions"]) == 1, exported["endocrinology"]
+
+    page.click('[data-action="delete-all"]')
+    visible(page, '[data-action="delete-all-confirm"]')
+    page.click('[data-action="delete-all-confirm"]')
+    visible(page, "#view-today")
+    assert page.evaluate(f"() => localStorage.getItem('{ENDOCRINOLOGY_KEY}')") is None
+    print("      primary state, photo results, progress and the pharmacology key stayed byte-identical; export and delete-all include endocrinology")
+
+
 @scenario("Anti-Aging checklist and weekly reflection are editable, dated, persistent and deletable")
 def test_habit_dashboard(page, context, errors):
     goto(page)
@@ -2804,9 +3103,9 @@ def test_static(page, context, errors):
             assert token not in files[label], f"network or upload token in {label}: {token}"
 
     # Only the supabase-js CDN, a configured Supabase origin and the curated
-    # puberty and pharmacology source links may appear over http(s). The
-    # source links are navigational only; the network-token checks above still
-    # forbid any call.
+    # puberty, pharmacology and endocrinology source links may appear over
+    # http(s). The source links are navigational only; the network-token checks
+    # above still forbid any call.
     configured = re.search(r'url:\s*["\']([^"\']*)["\']', config_text)
     configured_url = (configured.group(1) if configured else "").strip().rstrip("/")
     allowed_urls = {"https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"}
@@ -2819,6 +3118,11 @@ def test_static(page, context, errors):
     assert len(pharmacology_urls) == 5, f"expected 5 curated pharmacology source URLs, found {pharmacology_urls}"
     assert all(url.startswith("https://") for url in pharmacology_urls), pharmacology_urls
     allowed_app_urls |= pharmacology_urls
+    endocrinology_block = app_text.split("const ENDOCRINOLOGY_STARTER_SOURCES = [", 1)[1].split("];", 1)[0]
+    endocrinology_urls = set(re.findall(r"url:\s*['\"]([^'\"]+)['\"]", endocrinology_block))
+    assert len(endocrinology_urls) == 5, f"expected 5 curated endocrinology source URLs, found {endocrinology_urls}"
+    assert all(url.startswith("https://") for url in endocrinology_urls), endocrinology_urls
+    allowed_app_urls |= endocrinology_urls
     if configured_url:
         allowed_urls.add(configured_url)
     for label, text in files.items():
@@ -2896,6 +3200,9 @@ def main():
                 test_pharmacology_organizer,
                 test_pharmacology_entry_points,
                 test_pharmacology_additive_state,
+                test_endocrinology_toolkit,
+                test_endocrinology_entry_points,
+                test_endocrinology_additive_state,
                 test_habit_dashboard,
                 test_today_puberty_entry,
                 test_habit_entry_points,

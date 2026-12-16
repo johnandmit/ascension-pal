@@ -8,6 +8,7 @@
   const FASHION_KEY = 'ascensionPal.fashion.v1';
   const PUBERTY_KEY = 'ascensionPal.puberty.v1';
   const PHARMACOLOGY_KEY = 'ascensionPal.pharmacology.v1';
+  const ENDOCRINOLOGY_KEY = 'ascensionPal.endocrinology.v1';
   const DEMO_NOTE = 'Demo only. Sample data, browser-local, no accounts or model connected.';
   const CLOUD_CONFIGURED = (() => {
     const cfg = window.ASCENSION_SUPABASE || {};
@@ -255,6 +256,124 @@
     { id: 'pharmacology-source-fda', title: 'Drugs', publisher: 'U.S. Food and Drug Administration', url: 'https://www.fda.gov/drugs', note: 'Regulator information on drug review, safety and approvals.' },
   ];
 
+  // Endocrinology study toolkit. A searchable general-physiology glossary, a
+  // sourced concept-only flashcard deck and general educational questions for a
+  // qualified clinician. It stores study notes only: no personal health details,
+  // diagnosis, test interpretation, medication advice, hormone manipulation or
+  // treatment protocols. Source links are curated, link-only and never loaded or
+  // tracked by this app.
+  const ENDOCRINOLOGY_TERM_MAX = 60;
+  const ENDOCRINOLOGY_DEFINITION_MAX = 320;
+  const ENDOCRINOLOGY_QUESTION_MAX = 240;
+  const ENDOCRINOLOGY_QUESTION_NOTE_MAX = 300;
+  const ENDOCRINOLOGY_PROFESSIONALS = [
+    { value: 'gp', label: 'GP or doctor' },
+    { value: 'pharmacist', label: 'Pharmacist' },
+    { value: 'nurse', label: 'Nurse' },
+    { value: 'specialist', label: 'Specialist clinician' },
+  ];
+  const ENDOCRINOLOGY_QUESTION_STATUSES = [
+    { value: 'open', label: 'Open' },
+    { value: 'asked', label: 'Asked' },
+    { value: 'answered', label: 'Answered' },
+  ];
+  const ENDOCRINOLOGY_SCOPE_MESSAGE = 'This notebook keeps general study questions only. It does not record doses, personal test results, diagnoses, hormone treatment or a treatment plan. Remove the personal or treatment detail.';
+  const ENDOCRINOLOGY_SCOPE_PATTERNS = [
+    /\b\d+(?:\.\d+)?\s*(?:mg|mcg|µg|μg|g|ml|l|iu|units?)\b/i,
+    /\bmy\s+(?:\w+\s+){0,2}(?:dose|dosage|results?|levels?|diagnosis|test results?|treatment plan)\b/i,
+    /\b(?:the|this)\s+(?:dose|dosage|test results?|treatment plan)\b/i,
+    /\binterpret\s+(?:my|these|this)\b/i,
+    /\b(?:diagnose|diagnosis)\s+(?:my|me|this)\b/i,
+    /\b(?:what|which)\s+dose\b/i,
+    /\b(?:should|can|do)\s+i\s+(?:take|start|stop|increase|decrease|change)\b/i,
+    /\bhow\s+(?:much|often)\s+should\s+i\s+take\b/i,
+    /\b(?:treatment|dosing)\s+plan\b/i,
+    /\b(?:hormone|steroid|testosterone|estrogen)\s+(?:therapy|treatment|cycle|protocol|dose)\b/i,
+  ];
+  const ENDOCRINOLOGY_STARTER_TERMS = [
+    { id: 'endocrinology-term-endocrinology', term: 'Endocrinology', definition: 'The study of hormones, the glands that make them and how the endocrine system regulates body functions.' },
+    { id: 'endocrinology-term-hormone', term: 'Hormone', definition: 'A chemical messenger released into the bloodstream that acts on target cells in another part of the body.' },
+    { id: 'endocrinology-term-endocrine-gland', term: 'Endocrine gland', definition: 'A ductless gland that releases hormones into the bloodstream rather than through a duct.' },
+    { id: 'endocrinology-term-target-cell', term: 'Target cell', definition: 'A cell that has receptors for a particular hormone and can respond to it.' },
+    { id: 'endocrinology-term-receptor', term: 'Receptor', definition: 'A protein that binds a hormone and starts a response inside the cell.' },
+    { id: 'endocrinology-term-negative-feedback', term: 'Negative feedback', definition: 'A response that reduces the original stimulus, keeping a hormone level within a working range.' },
+    { id: 'endocrinology-term-positive-feedback', term: 'Positive feedback', definition: 'A response that increases the original stimulus until a specific endpoint stops the loop.' },
+    { id: 'endocrinology-term-homeostasis', term: 'Homeostasis', definition: 'The ability of the body to keep internal conditions within a working range.' },
+    { id: 'endocrinology-term-hypothalamus', term: 'Hypothalamus', definition: 'A brain region that links the nervous and endocrine systems and releases hormones that control the pituitary gland.' },
+    { id: 'endocrinology-term-pituitary', term: 'Pituitary gland', definition: 'A small gland below the hypothalamus that releases tropic hormones acting on other endocrine glands.' },
+    { id: 'endocrinology-term-tropic-hormone', term: 'Tropic hormone', definition: 'A hormone that stimulates another endocrine gland to release its own hormone.' },
+    { id: 'endocrinology-term-second-messenger', term: 'Second messenger', definition: 'A signalling molecule inside a cell that relays the signal from a hormone receptor to the response machinery.' },
+  ];
+  const ENDOCRINOLOGY_STARTER_SOURCES = [
+    { id: 'endocrinology-source-medlineplus', title: 'Hormones', publisher: 'MedlinePlus', url: 'https://medlineplus.gov/hormones.html', note: 'US National Library of Medicine overview of hormones and endocrine glands.' },
+    { id: 'endocrinology-source-yourhormones', title: 'Hormones', publisher: 'You and Your Hormones', url: 'https://www.yourhormones.info/hormones/', note: 'Plain-language hormone and endocrine physiology from the Society for Endocrinology.' },
+    { id: 'endocrinology-source-openstax', title: 'An Overview of the Endocrine System', publisher: 'OpenStax Anatomy and Physiology 2e', url: 'https://openstax.org/books/anatomy-and-physiology-2e/pages/17-1-an-overview-of-the-endocrine-system', note: 'Open textbook chapter on endocrine signalling, organs and homeostasis.' },
+    { id: 'endocrinology-source-niddk', title: 'Endocrine Diseases', publisher: 'NIDDK', url: 'https://www.niddk.nih.gov/health-information/endocrine-diseases', note: 'US National Institutes of Health overview of the endocrine system and its glands.' },
+    { id: 'endocrinology-source-endocrine', title: 'Hormones and Endocrine Function', publisher: 'Endocrine Society', url: 'https://www.endocrine.org/patient-engagement/endocrine-library/hormones-and-endocrine-function', note: 'Patient-education overview from a professional endocrinology society.' },
+  ];
+  const ENDOCRINOLOGY_STARTER_CARDS = [
+    {
+      id: 'endocrinology-card-hormone',
+      prompt: 'What is a hormone, and how does it reach its target?',
+      answer: 'A hormone is a chemical messenger made by specialist cells, usually in an endocrine gland. It is released into the bloodstream and travels to distant tissues or organs, where it acts on cells that can respond to it.',
+      source: 'endocrinology-source-medlineplus',
+    },
+    {
+      id: 'endocrinology-card-signalling',
+      prompt: 'How does endocrine signalling differ from nervous signalling?',
+      answer: 'Nervous signalling is fast and local at synapses. Endocrine signalling is slower and travels through the blood to distant targets. Both systems coordinate body functions and help maintain homeostasis.',
+      source: 'endocrinology-source-openstax',
+    },
+    {
+      id: 'endocrinology-card-receptor',
+      prompt: 'Why does a hormone affect some cells but not others?',
+      answer: 'A cell responds only if it has a receptor that the hormone can bind. Receptor binding starts the response, so target cells are defined by their receptors rather than by contact with blood alone.',
+      source: 'endocrinology-source-yourhormones',
+    },
+    {
+      id: 'endocrinology-card-negative-feedback',
+      prompt: 'What does negative feedback do to the signal that started it?',
+      answer: 'Negative feedback reduces the original stimulus. A rise in a hormone or its effect triggers a response that lowers it again, keeping the level within a working range.',
+      source: 'endocrinology-source-openstax',
+    },
+    {
+      id: 'endocrinology-card-positive-feedback',
+      prompt: 'How does a positive-feedback loop end?',
+      answer: 'Positive feedback increases the original stimulus. It runs until a specific endpoint stops the loop, such as the completion of labour, rather than settling at a stable level.',
+      source: 'endocrinology-source-openstax',
+    },
+    {
+      id: 'endocrinology-card-axis',
+      prompt: 'What is the job of a releasing hormone from the hypothalamus?',
+      answer: 'The hypothalamus releases hormones that reach the anterior pituitary and control its release of tropic hormones. Those tropic hormones then act on other endocrine glands.',
+      source: 'endocrinology-source-openstax',
+    },
+    {
+      id: 'endocrinology-card-tropic',
+      prompt: 'What makes a hormone tropic?',
+      answer: 'A tropic hormone stimulates another endocrine gland to grow or release its own hormone. It acts on a gland, not directly on the final target tissue.',
+      source: 'endocrinology-source-niddk',
+    },
+    {
+      id: 'endocrinology-card-solubility',
+      prompt: 'Where do water-soluble and lipid-soluble hormones usually bind?',
+      answer: 'Water-soluble hormones usually bind receptors on the cell surface and act through second messengers. Lipid-soluble hormones can cross the plasma membrane and bind receptors inside the cell, often changing gene transcription.',
+      source: 'endocrinology-source-openstax',
+    },
+    {
+      id: 'endocrinology-card-second-messenger',
+      prompt: 'What does a second messenger do?',
+      answer: 'A second messenger carries a signal from a hormone receptor inside the cell to the machinery that produces the response. cAMP is a common example in many signalling pathways.',
+      source: 'endocrinology-source-openstax',
+    },
+    {
+      id: 'endocrinology-card-regulation',
+      prompt: 'What happens to receptors when hormone exposure changes over time?',
+      answer: 'Target cells can adjust receptor number or sensitivity. Up-regulation increases responsiveness, while down-regulation reduces it after prolonged exposure to a high hormone level.',
+      source: 'endocrinology-source-endocrine',
+    },
+  ];
+
   const PRIORITY_ACTIONS = {
     skin: { title: 'Gentle evening cleanse', why: 'A small skin routine is easier to repeat than a long one.' },
     hair: { title: 'Wash and condition twice a week', why: 'A simple wash routine keeps hair looking deliberate.' },
@@ -340,6 +459,10 @@
   let fashion = loadFashion();
   let puberty = loadPuberty();
   let pharmacology = loadPharmacology();
+  let endocrinology = loadEndocrinology();
+  let endoFlashIndex = 0;
+  let endoFlashRevealed = false;
+  let endoTermQuery = '';
   let currentView = 'today';
   let setupConsent = false;
   let faceFailure = false;
@@ -496,6 +619,16 @@
   function savePharmacology() {
     if (!storageOk) return;
     try { localStorage.setItem(PHARMACOLOGY_KEY, JSON.stringify(pharmacology)); }
+    catch (e) {
+      storageOk = false;
+      const warning = $('#storage-warning');
+      if (warning) warning.hidden = false;
+    }
+  }
+
+  function saveEndocrinology() {
+    if (!storageOk) return;
+    try { localStorage.setItem(ENDOCRINOLOGY_KEY, JSON.stringify(endocrinology)); }
     catch (e) {
       storageOk = false;
       const warning = $('#storage-warning');
@@ -677,6 +810,9 @@
     } else if (target === 'pharmacology' || target === 'pharm') {
       if (!state.setup.completed) return;
       focusToolkitSection('pharmacology-toolkit');
+    } else if (target === 'endocrinology' || target === 'endocrine' || target === 'endo') {
+      if (!state.setup.completed) return;
+      focusToolkitSection('endocrinology-toolkit');
     }
   }
 
@@ -965,6 +1101,13 @@
         <h2>Pharmacology reference organizer</h2>
         <p class="lede">${pharmacologyStatusLine()}</p>
         <button class="btn btn-primary btn-block" data-action="open-pharmacology" data-focus-key="today-pharmacology" style="margin-top:16px">Open pharmacology organizer</button>
+      </section>`);
+
+      parts.push(`<section class="card">
+        <p class="meta">Endocrinology toolkit</p>
+        <h2>Endocrinology study toolkit</h2>
+        <p class="lede">${endocrinologyStatusLine()}</p>
+        <button class="btn btn-primary btn-block" data-action="open-endocrinology" data-focus-key="today-endocrinology" style="margin-top:16px">Open endocrinology toolkit</button>
       </section>`);
 
       parts.push(`<section class="card">
@@ -1297,7 +1440,7 @@
       parts.push(skincareToolkitHTML());
       parts.push(hygieneToolkitHTML());
       parts.push(fashionToolkitHTML());
-      parts.push(pubertyToolkitHTML(), pharmacologyToolkitHTML(), habitDashboardHTML());
+      parts.push(pubertyToolkitHTML(), pharmacologyToolkitHTML(), endocrinologyToolkitHTML(), habitDashboardHTML());
       host.innerHTML = parts.join('') + '</div>';
       return;
     }
@@ -1348,7 +1491,7 @@
     parts.push(skincareToolkitHTML());
     parts.push(hygieneToolkitHTML());
     parts.push(fashionToolkitHTML());
-    parts.push(pubertyToolkitHTML(), pharmacologyToolkitHTML(), habitDashboardHTML());
+    parts.push(pubertyToolkitHTML(), pharmacologyToolkitHTML(), endocrinologyToolkitHTML(), habitDashboardHTML());
     host.innerHTML = parts.join('') + '</div>';
   }
 
@@ -4125,6 +4268,428 @@
     toast('Question deleted.');
   }
 
+  /* ---------- Endocrinology study toolkit ---------- */
+
+  function clampEndocrinologyText(value, max) {
+    return String(value == null ? '' : value).slice(0, max);
+  }
+
+  function endocrinologyScopeIssue(text) {
+    const value = String(text == null ? '' : text);
+    return ENDOCRINOLOGY_SCOPE_PATTERNS.some((pattern) => pattern.test(value));
+  }
+
+  function defaultEndocrinology() {
+    return {
+      version: 1,
+      terms: ENDOCRINOLOGY_STARTER_TERMS.map((term) => ({ ...term })),
+      questions: [],
+    };
+  }
+
+  function normalizeEndocrinologyTerms(raw) {
+    if (!Array.isArray(raw)) return defaultEndocrinology().terms;
+    return raw.filter((entry) => entry && typeof entry === 'object')
+      .map((entry, index) => ({
+        id: String(entry.id || `endocrinology-term-${index}`),
+        term: clampEndocrinologyText(entry.term, ENDOCRINOLOGY_TERM_MAX).trim(),
+        definition: clampEndocrinologyText(entry.definition, ENDOCRINOLOGY_DEFINITION_MAX).trim(),
+      }))
+      .filter((entry) => entry.term && entry.definition && !endocrinologyScopeIssue(`${entry.term} ${entry.definition}`));
+  }
+
+  function normalizeEndocrinologyQuestions(raw) {
+    if (!Array.isArray(raw)) return [];
+    return raw.filter((entry) => entry && typeof entry === 'object')
+      .map((entry, index) => ({
+        id: String(entry.id || `endocrinology-question-${index}`),
+        text: clampEndocrinologyText(entry.text, ENDOCRINOLOGY_QUESTION_MAX).trim(),
+        professional: ENDOCRINOLOGY_PROFESSIONALS.some((person) => person.value === entry.professional) ? entry.professional : 'gp',
+        note: clampEndocrinologyText(entry.note, ENDOCRINOLOGY_QUESTION_NOTE_MAX).trim(),
+        status: ENDOCRINOLOGY_QUESTION_STATUSES.some((status) => status.value === entry.status) ? entry.status : 'open',
+        createdAt: typeof entry.createdAt === 'string' ? entry.createdAt : '',
+      }))
+      .filter((entry) => entry.text && !endocrinologyScopeIssue(`${entry.text} ${entry.note}`));
+  }
+
+  function loadEndocrinology() {
+    const base = defaultEndocrinology();
+    if (!storageOk) return base;
+    try {
+      const raw = localStorage.getItem(ENDOCRINOLOGY_KEY);
+      if (!raw) return base;
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object') return base;
+      return {
+        version: 1,
+        terms: normalizeEndocrinologyTerms(parsed.terms),
+        questions: normalizeEndocrinologyQuestions(parsed.questions),
+      };
+    } catch (e) { return base; }
+  }
+
+  function endocrinologyProfessionalLabel(value) {
+    return (ENDOCRINOLOGY_PROFESSIONALS.find((person) => person.value === value) || {}).label || 'GP or doctor';
+  }
+
+  function endocrinologyStatusLabel(value) {
+    return (ENDOCRINOLOGY_QUESTION_STATUSES.find((status) => status.value === value) || {}).label || 'Open';
+  }
+
+  function endocrinologyStatusLine() {
+    const terms = endocrinology.terms.length;
+    const cards = ENDOCRINOLOGY_STARTER_CARDS.length;
+    const open = endocrinology.questions.filter((entry) => entry.status === 'open').length;
+    const sources = ENDOCRINOLOGY_STARTER_SOURCES.length;
+    return `${terms} glossary term${terms === 1 ? '' : 's'} · ${cards} concept flashcard${cards === 1 ? '' : 's'} · ${open} open question${open === 1 ? '' : 's'} · ${sources} source link${sources === 1 ? '' : 's'}.`;
+  }
+
+  function endocrinologyError(el, message) {
+    if (!el) return;
+    el.textContent = message;
+    el.hidden = false;
+  }
+
+  function endocrinologySourceById(id) {
+    return ENDOCRINOLOGY_STARTER_SOURCES.find((source) => source.id === id) || ENDOCRINOLOGY_STARTER_SOURCES[0];
+  }
+
+  function endocrinologySearchMatches(term, query) {
+    if (!query) return true;
+    return `${term.term} ${term.definition}`.toLowerCase().includes(query);
+  }
+
+  function endocrinologyTermCard(term, query) {
+    const searchText = `${term.term} ${term.definition}`.toLowerCase();
+    return `<article class="item endocrinology-term" data-term-id="${esc(term.id)}" data-endo-term data-search="${esc(searchText)}"${endocrinologySearchMatches(term, query) ? '' : ' hidden'}>
+      <div class="item-body">
+        <p class="item-text"><strong>${esc(term.term)}</strong></p>
+        <p class="item-text">${esc(term.definition)}</p>
+        <details class="skincare-product-edit">
+          <summary>Edit term</summary>
+          <form data-form="endocrinology-term-edit" data-id="${esc(term.id)}" novalidate style="margin-top:12px">
+            <label class="field" style="margin-top:0">
+              <span class="field-label">Term</span>
+              <input id="endocrinology-edit-term-${esc(term.id)}" name="term" type="text" maxlength="${ENDOCRINOLOGY_TERM_MAX}" value="${esc(term.term)}" autocomplete="off">
+            </label>
+            <label class="field">
+              <span class="field-label">Definition</span>
+              <textarea id="endocrinology-edit-definition-${esc(term.id)}" name="definition" maxlength="${ENDOCRINOLOGY_DEFINITION_MAX}">${esc(term.definition)}</textarea>
+            </label>
+            <p class="field-error" data-endocrinology-edit-error hidden>Add both a term and a definition.</p>
+            <button class="btn btn-secondary btn-sm" type="submit" data-focus-key="endocrinology-term-save-${esc(term.id)}" style="margin-top:12px">Save term</button>
+          </form>
+        </details>
+      </div>
+      <button class="btn btn-text" type="button" data-action="endocrinology-term-remove" data-id="${esc(term.id)}" data-focus-key="endocrinology-term-${esc(term.id)}" aria-label="Delete glossary term ${esc(term.term)}">Delete</button>
+    </article>`;
+  }
+
+  function endocrinologyGlossaryHTML() {
+    const terms = endocrinology.terms;
+    const query = endoTermQuery.trim().toLowerCase();
+    const shown = terms.filter((term) => endocrinologySearchMatches(term, query)).length;
+    return `<section class="card" id="endocrinology-glossary">
+        <div class="section-head"><h2>Searchable glossary</h2><span class="pill" id="endo-term-count">${query ? `${shown} of ${terms.length}` : `${terms.length} terms`}</span></div>
+        <p class="lede">General physiology terms in plain language. Edit them to match your class; these are study definitions, not medical advice, a diagnosis or a test interpretation.</p>
+        <label class="field" style="margin-top:16px">
+          <span class="field-label">Search terms</span>
+          <input id="endo-term-search" name="endo-term-search" type="search" maxlength="120" placeholder="e.g. feedback, receptor" autocomplete="off" value="${esc(endoTermQuery)}">
+        </label>
+        <p class="field-help" id="endo-term-search-status" aria-live="polite">${query ? `Showing ${shown} of ${terms.length} matching terms.` : `Showing all ${terms.length} terms.`}</p>
+        <form data-form="endocrinology-term" novalidate style="margin-top:16px">
+          <label class="field" style="margin-top:0">
+            <span class="field-label">Term</span>
+            <input id="endo-term-name" name="term" type="text" maxlength="${ENDOCRINOLOGY_TERM_MAX}" placeholder="e.g. Negative feedback" autocomplete="off">
+          </label>
+          <label class="field">
+            <span class="field-label">Plain-language definition</span>
+            <textarea id="endo-term-definition" name="definition" maxlength="${ENDOCRINOLOGY_DEFINITION_MAX}" placeholder="Explain the term in your own words; no doses, diagnosis or treatment advice."></textarea>
+          </label>
+          <p class="field-error" id="endo-term-error" hidden>Add both a term and a definition.</p>
+          <button class="btn btn-primary btn-block" type="submit" data-focus-key="endocrinology-term-add" style="margin-top:16px">Add glossary term</button>
+        </form>
+        ${terms.length
+          ? `<div class="item-list">${terms.map((term) => endocrinologyTermCard(term, query)).join('')}</div>`
+          : '<p class="lede" style="margin-top:16px">No glossary terms saved. Add your first term above.</p>'}
+        <p class="field-help" id="endo-search-empty"${query && shown === 0 ? '' : ' hidden'}>No glossary terms match that search.</p>
+      </section>`;
+  }
+
+  function endocrinologySourcesHTML() {
+    return `<section class="card" id="endocrinology-sources">
+        <div class="section-head"><h2>Starting source links</h2><span class="pill">${ENDOCRINOLOGY_STARTER_SOURCES.length} links</span></div>
+        <p class="lede">Reputable physiology and public-health publishers. Each link opens on the publisher's site in a new tab; this app loads nothing from it and adds no trackers.</p>
+        <div class="item-list">
+          ${ENDOCRINOLOGY_STARTER_SOURCES.map((source) => `<article class="item endocrinology-source" data-source-id="${esc(source.id)}">
+            <div class="item-body">
+              <p class="item-date">${esc(source.publisher)}</p>
+              <p class="item-text"><a href="${esc(source.url)}" target="_blank" rel="noopener noreferrer">${esc(source.title)}</a></p>
+              <p class="item-text">${esc(source.note)}</p>
+            </div>
+          </article>`).join('')}
+        </div>
+      </section>`;
+  }
+
+  function endocrinologyFlashcardsHTML() {
+    const cards = ENDOCRINOLOGY_STARTER_CARDS;
+    const index = Math.min(Math.max(0, endoFlashIndex), cards.length - 1);
+    const card = cards[index];
+    const source = endocrinologySourceById(card.source);
+    return `<section class="card" id="endocrinology-flashcards">
+        <div class="section-head"><h2>Concept flashcards</h2><span class="pill">Card ${index + 1} of ${cards.length}</span></div>
+        <p class="lede">Read the prompt, answer it from memory, then reveal the source-backed concept. Moving between cards hides the answer again. There is no score.</p>
+        <article class="card-soft endocrinology-card" data-card-id="${esc(card.id)}" style="margin-top:16px">
+          <p class="meta">Concept card</p>
+          <p class="item-text" id="endo-card-prompt" style="margin-top:8px"><strong>${esc(card.prompt)}</strong></p>
+          ${endoFlashRevealed ? `<div id="endo-card-answer" style="margin-top:12px">
+            <p class="item-text">${esc(card.answer)}</p>
+            <p class="item-date" style="margin-top:8px">Source: <a href="${esc(source.url)}" target="_blank" rel="noopener noreferrer">${esc(source.publisher)} — ${esc(source.title)}</a></p>
+          </div>` : ''}
+        </article>
+        <div class="btn-row" style="margin-top:12px">
+          <button class="btn btn-primary" type="button" data-action="endo-card-reveal" data-focus-key="endo-card-reveal" aria-expanded="${endoFlashRevealed}">${endoFlashRevealed ? 'Hide answer' : 'Reveal answer'}</button>
+        </div>
+        <div class="btn-row" style="margin-top:12px">
+          <button class="btn btn-secondary btn-sm" type="button" data-action="endo-card-prev" data-focus-key="endo-card-prev"${index === 0 ? ' disabled' : ''}>Previous card</button>
+          <button class="btn btn-secondary btn-sm" type="button" data-action="endo-card-next" data-focus-key="endo-card-next"${index === cards.length - 1 ? ' disabled' : ''}>Next card</button>
+        </div>
+      </section>`;
+  }
+
+  function endocrinologyQuestionCard(question) {
+    const pillClass = question.status === 'answered' ? ' pill-ok' : (question.status === 'asked' ? ' pill-warn' : '');
+    return `<article class="item endocrinology-question" data-question-id="${esc(question.id)}">
+      <div class="item-body">
+        <div class="section-head"><p class="item-date">${esc(endocrinologyProfessionalLabel(question.professional))}</p><span class="pill${pillClass}">${esc(endocrinologyStatusLabel(question.status))}</span></div>
+        <p class="item-text"><strong>${esc(question.text)}</strong></p>
+        ${question.note ? `<p class="item-text">${esc(question.note)}</p>` : ''}
+        <label class="field" style="margin-top:12px">
+          <span class="field-label">Status</span>
+          <select data-endocrinology-question-status data-id="${esc(question.id)}">
+            ${ENDOCRINOLOGY_QUESTION_STATUSES.map((status) => `<option value="${esc(status.value)}"${status.value === question.status ? ' selected' : ''}>${esc(status.label)}</option>`).join('')}
+          </select>
+        </label>
+        <details class="skincare-product-edit">
+          <summary>Edit question</summary>
+          <form data-form="endocrinology-question-edit" data-id="${esc(question.id)}" novalidate style="margin-top:12px">
+            <label class="field" style="margin-top:0">
+              <span class="field-label">Question</span>
+              <textarea id="endocrinology-edit-question-${esc(question.id)}" name="text" maxlength="${ENDOCRINOLOGY_QUESTION_MAX}">${esc(question.text)}</textarea>
+            </label>
+            <label class="field">
+              <span class="field-label">Who to ask</span>
+              <select id="endocrinology-edit-professional-${esc(question.id)}" name="professional">
+                ${ENDOCRINOLOGY_PROFESSIONALS.map((person) => `<option value="${esc(person.value)}"${person.value === question.professional ? ' selected' : ''}>${esc(person.label)}</option>`).join('')}
+              </select>
+            </label>
+            <label class="field">
+              <span class="field-label">General context (optional)</span>
+              <textarea id="endocrinology-edit-note-${esc(question.id)}" name="note" maxlength="${ENDOCRINOLOGY_QUESTION_NOTE_MAX}">${esc(question.note)}</textarea>
+            </label>
+            <p class="field-error" data-endocrinology-edit-error hidden>Add a question before saving.</p>
+            <button class="btn btn-secondary btn-sm" type="submit" data-focus-key="endocrinology-question-save-${esc(question.id)}" style="margin-top:12px">Save question</button>
+          </form>
+        </details>
+      </div>
+      <button class="btn btn-text" type="button" data-action="endocrinology-question-remove" data-id="${esc(question.id)}" data-focus-key="endocrinology-question-${esc(question.id)}" aria-label="Delete question">Delete</button>
+    </article>`;
+  }
+
+  function endocrinologyQuestionsHTML() {
+    const questions = endocrinology.questions;
+    const open = questions.filter((entry) => entry.status === 'open').length;
+    return `<section class="card" id="endocrinology-questions">
+        <div class="section-head"><h2>Questions for a qualified clinician</h2><span class="pill">${open} open</span></div>
+        <p class="lede">Keep general educational questions to ask a GP, pharmacist, nurse or specialist clinician. This notebook stores the question only; it does not answer it, diagnose anything, interpret test results or recommend treatment.</p>
+        <p class="field-help">General questions only. Do not enter personal health details, doses, test results, a diagnosis or a treatment plan.</p>
+        <form data-form="endocrinology-question" novalidate style="margin-top:16px">
+          <label class="field" style="margin-top:0">
+            <span class="field-label">Your question</span>
+            <textarea id="endo-question-text" name="text" maxlength="${ENDOCRINOLOGY_QUESTION_MAX}" placeholder="e.g. How do negative and positive feedback differ in general?"></textarea>
+          </label>
+          <label class="field">
+            <span class="field-label">Who to ask</span>
+            <select id="endo-question-professional" name="professional">
+              ${ENDOCRINOLOGY_PROFESSIONALS.map((person) => `<option value="${esc(person.value)}">${esc(person.label)}</option>`).join('')}
+            </select>
+          </label>
+          <label class="field">
+            <span class="field-label">General context (optional)</span>
+            <textarea id="endo-question-note" name="note" maxlength="${ENDOCRINOLOGY_QUESTION_NOTE_MAX}" placeholder="e.g. I want to understand the general physiology, not ask about treatment."></textarea>
+          </label>
+          <p class="field-error" id="endo-question-error" hidden>Add a question before saving.</p>
+          <button class="btn btn-primary btn-block" type="submit" data-focus-key="endocrinology-question-add" style="margin-top:16px">Add question</button>
+        </form>
+        ${questions.length
+          ? `<div class="item-list">${questions.map((question) => endocrinologyQuestionCard(question)).join('')}</div>`
+          : '<p class="lede" style="margin-top:16px">No questions saved yet. Add one above before your next appointment.</p>'}
+      </section>`;
+  }
+
+  function endocrinologyToolkitHTML() {
+    return `<section id="endocrinology-toolkit" class="stack-lg">
+      <section class="card">
+        <p class="meta">Endocrinology</p>
+        <h2 style="margin-top:8px">Endocrinology study toolkit</h2>
+        <p class="lede">A searchable glossary of general physiology, a sourced concept-flashcard deck and general educational questions to ask a qualified clinician. It is a study organizer, not medical advice: it does not diagnose, interpret test results, recommend treatment, discuss medication doses, give medication advice, suggest hormone manipulation or set out a treatment protocol.</p>
+        <p class="field-help">Saved in this browser only. No account, network call, AI service or external page is loaded. Source links open on the publisher's site in a new tab.</p>
+        ${isUnder18() ? '<p class="fineprint">Under-18 mode: general study reference only. Ask a trusted adult, teacher or clinician about anything that concerns you; this toolkit does not give treatment advice.</p>' : ''}
+      </section>
+      ${endocrinologyGlossaryHTML()}
+      ${endocrinologySourcesHTML()}
+      ${endocrinologyFlashcardsHTML()}
+      ${endocrinologyQuestionsHTML()}
+    </section>`;
+  }
+
+  function saveEndocrinologyTerm() {
+    const termEl = $('#endo-term-name');
+    const definitionEl = $('#endo-term-definition');
+    const error = $('#endo-term-error');
+    const term = termEl ? clampEndocrinologyText(termEl.value, ENDOCRINOLOGY_TERM_MAX).trim() : '';
+    const definition = definitionEl ? clampEndocrinologyText(definitionEl.value, ENDOCRINOLOGY_DEFINITION_MAX).trim() : '';
+    if (!term || !definition) {
+      endocrinologyError(error, 'Add both a term and a definition.');
+      if (!term && termEl) termEl.focus();
+      else if (definitionEl) definitionEl.focus();
+      return;
+    }
+    if (endocrinologyScopeIssue(`${term} ${definition}`)) {
+      endocrinologyError(error, ENDOCRINOLOGY_SCOPE_MESSAGE);
+      if (definitionEl) definitionEl.focus();
+      return;
+    }
+    endocrinology.terms.push({ id: uid('endocrinology-term'), term, definition });
+    saveEndocrinology();
+    renderCurrent();
+    toast('Glossary term saved.');
+  }
+
+  function updateEndocrinologyTerm(form) {
+    const term = endocrinology.terms.find((entry) => entry.id === form.dataset.id);
+    if (!term) return;
+    const termField = form.elements.namedItem('term');
+    const definitionField = form.elements.namedItem('definition');
+    const nextTerm = termField ? clampEndocrinologyText(termField.value, ENDOCRINOLOGY_TERM_MAX).trim() : '';
+    const nextDefinition = definitionField ? clampEndocrinologyText(definitionField.value, ENDOCRINOLOGY_DEFINITION_MAX).trim() : '';
+    const error = form.querySelector('[data-endocrinology-edit-error]');
+    if (!nextTerm || !nextDefinition) {
+      endocrinologyError(error, 'Add both a term and a definition.');
+      if (!nextTerm && termField) termField.focus();
+      else if (definitionField) definitionField.focus();
+      return;
+    }
+    if (endocrinologyScopeIssue(`${nextTerm} ${nextDefinition}`)) {
+      endocrinologyError(error, ENDOCRINOLOGY_SCOPE_MESSAGE);
+      if (definitionField) definitionField.focus();
+      return;
+    }
+    term.term = nextTerm;
+    term.definition = nextDefinition;
+    saveEndocrinology();
+    renderCurrent();
+    toast('Glossary term updated.');
+  }
+
+  function removeEndocrinologyTerm(id) {
+    endocrinology.terms = endocrinology.terms.filter((entry) => entry.id !== id);
+    saveEndocrinology();
+    renderCurrent();
+    toast('Glossary term deleted.');
+  }
+
+  function saveEndocrinologyQuestion() {
+    const textEl = $('#endo-question-text');
+    const professionalEl = $('#endo-question-professional');
+    const noteEl = $('#endo-question-note');
+    const error = $('#endo-question-error');
+    const text = textEl ? clampEndocrinologyText(textEl.value, ENDOCRINOLOGY_QUESTION_MAX).trim() : '';
+    const note = noteEl ? clampEndocrinologyText(noteEl.value, ENDOCRINOLOGY_QUESTION_NOTE_MAX).trim() : '';
+    if (!text) {
+      endocrinologyError(error, 'Add a question before saving.');
+      if (textEl) textEl.focus();
+      return;
+    }
+    if (endocrinologyScopeIssue(`${text} ${note}`)) {
+      endocrinologyError(error, ENDOCRINOLOGY_SCOPE_MESSAGE);
+      if (textEl) textEl.focus();
+      return;
+    }
+    endocrinology.questions.push({
+      id: uid('endocrinology-question'),
+      text,
+      professional: professionalEl && ENDOCRINOLOGY_PROFESSIONALS.some((person) => person.value === professionalEl.value) ? professionalEl.value : 'gp',
+      note,
+      status: 'open',
+      createdAt: new Date().toISOString(),
+    });
+    saveEndocrinology();
+    renderCurrent();
+    toast('Question saved in this browser.');
+  }
+
+  function updateEndocrinologyQuestion(form) {
+    const question = endocrinology.questions.find((entry) => entry.id === form.dataset.id);
+    if (!question) return;
+    const textField = form.elements.namedItem('text');
+    const professionalField = form.elements.namedItem('professional');
+    const noteField = form.elements.namedItem('note');
+    const text = textField ? clampEndocrinologyText(textField.value, ENDOCRINOLOGY_QUESTION_MAX).trim() : '';
+    const note = noteField ? clampEndocrinologyText(noteField.value, ENDOCRINOLOGY_QUESTION_NOTE_MAX).trim() : '';
+    const error = form.querySelector('[data-endocrinology-edit-error]');
+    if (!text) {
+      endocrinologyError(error, 'Add a question before saving.');
+      if (textField) textField.focus();
+      return;
+    }
+    if (endocrinologyScopeIssue(`${text} ${note}`)) {
+      endocrinologyError(error, ENDOCRINOLOGY_SCOPE_MESSAGE);
+      if (textField) textField.focus();
+      return;
+    }
+    question.text = text;
+    question.professional = professionalField && ENDOCRINOLOGY_PROFESSIONALS.some((person) => person.value === professionalField.value) ? professionalField.value : 'gp';
+    question.note = note;
+    saveEndocrinology();
+    renderCurrent();
+    toast('Question updated.');
+  }
+
+  function setEndocrinologyQuestionStatus(select) {
+    const question = endocrinology.questions.find((entry) => entry.id === select.dataset.id);
+    if (!question) return;
+    question.status = ENDOCRINOLOGY_QUESTION_STATUSES.some((status) => status.value === select.value) ? select.value : 'open';
+    saveEndocrinology();
+    renderCurrent();
+    toast('Question status saved.');
+  }
+
+  function removeEndocrinologyQuestion(id) {
+    endocrinology.questions = endocrinology.questions.filter((entry) => entry.id !== id);
+    saveEndocrinology();
+    renderCurrent();
+    toast('Question deleted.');
+  }
+
+  function applyEndocrinologyTermFilter() {
+    const query = endoTermQuery.trim().toLowerCase();
+    const cards = $$('[data-endo-term]');
+    let shown = 0;
+    cards.forEach((card) => {
+      const matches = !query || String(card.dataset.search || '').includes(query);
+      card.hidden = !matches;
+      if (matches) shown += 1;
+    });
+    const count = $('#endo-term-count');
+    if (count) count.textContent = query ? `${shown} of ${cards.length}` : `${cards.length} terms`;
+    const status = $('#endo-term-search-status');
+    if (status) status.textContent = query ? `Showing ${shown} of ${cards.length} matching terms.` : `Showing all ${cards.length} terms.`;
+    const empty = $('#endo-search-empty');
+    if (empty) empty.hidden = !(query && shown === 0);
+  }
+
   /* ---------- Products ---------- */
 
   function renderProducts() {
@@ -4565,6 +5130,7 @@
       hygiene,
       puberty,
       pharmacology,
+      endocrinology,
     });
     toast('Demo data export started.');
   }
@@ -4586,12 +5152,17 @@
     fashion = defaultFashion();
     puberty = defaultPuberty();
     pharmacology = defaultPharmacology();
+    endocrinology = defaultEndocrinology();
+    endoFlashIndex = 0;
+    endoFlashRevealed = false;
+    endoTermQuery = '';
     if (storageOk) {
       try { localStorage.removeItem(KEY); } catch (e) { /* no-op */ }
       try { localStorage.removeItem(HYGIENE_KEY); } catch (e) { /* no-op */ }
       try { localStorage.removeItem(FASHION_KEY); } catch (e) { /* no-op */ }
       try { localStorage.removeItem(PUBERTY_KEY); } catch (e) { /* no-op */ }
       try { localStorage.removeItem(PHARMACOLOGY_KEY); } catch (e) { /* no-op */ }
+      try { localStorage.removeItem(ENDOCRINOLOGY_KEY); } catch (e) { /* no-op */ }
     }
     confirmDelete = false;
     setupConsent = false;
@@ -4734,6 +5305,25 @@
         }
       }
       else if (action === 'open-pharmacology') focusToolkitSection('pharmacology-toolkit');
+      else if (action === 'open-endocrinology') focusToolkitSection('endocrinology-toolkit');
+      else if (action === 'endo-card-reveal') {
+        endoFlashRevealed = !endoFlashRevealed;
+        renderCurrent();
+      }
+      else if (action === 'endo-card-prev') {
+        if (endoFlashIndex > 0) {
+          endoFlashIndex -= 1;
+          endoFlashRevealed = false;
+          renderCurrent();
+        }
+      }
+      else if (action === 'endo-card-next') {
+        if (endoFlashIndex < ENDOCRINOLOGY_STARTER_CARDS.length - 1) {
+          endoFlashIndex += 1;
+          endoFlashRevealed = false;
+          renderCurrent();
+        }
+      }
       else if (action === 'toggle-done') toggleDone(id);
       else if (action === 'plan-confirm') confirmPlan();
       else if (action === 'plan-discard') discardPlan();
@@ -4829,6 +5419,8 @@
       else if (action === 'pharmacology-note-remove') removePharmacologyNote(id);
       else if (action === 'pharmacology-term-remove') removePharmacologyTerm(id);
       else if (action === 'pharmacology-question-remove') removePharmacologyQuestion(id);
+      else if (action === 'endocrinology-term-remove') removeEndocrinologyTerm(id);
+      else if (action === 'endocrinology-question-remove') removeEndocrinologyQuestion(id);
     });
 
     $('#setup-back').addEventListener('click', setupBack);
@@ -4960,6 +5552,18 @@
       } else if (event.target.matches('[data-form="pharmacology-question-edit"]')) {
         event.preventDefault();
         updatePharmacologyQuestion(event.target);
+      } else if (event.target.matches('[data-form="endocrinology-term"]')) {
+        event.preventDefault();
+        saveEndocrinologyTerm();
+      } else if (event.target.matches('[data-form="endocrinology-term-edit"]')) {
+        event.preventDefault();
+        updateEndocrinologyTerm(event.target);
+      } else if (event.target.matches('[data-form="endocrinology-question"]')) {
+        event.preventDefault();
+        saveEndocrinologyQuestion();
+      } else if (event.target.matches('[data-form="endocrinology-question-edit"]')) {
+        event.preventDefault();
+        updateEndocrinologyQuestion(event.target);
       }
     });
 
@@ -4972,6 +5576,12 @@
       if (!Number.isInteger(index) || index < 0 || index >= entry.steps.length) return;
       entry.steps[index] = input.value.slice(0, 90);
       save();
+    });
+
+    document.addEventListener('input', (event) => {
+      if (event.target.id !== 'endo-term-search') return;
+      endoTermQuery = event.target.value;
+      applyEndocrinologyTermFilter();
     });
 
     document.addEventListener('change', (event) => {
@@ -5010,6 +5620,11 @@
     });
 
     document.addEventListener('change', (event) => {
+      const status = event.target.closest('[data-endocrinology-question-status]');
+      if (status) setEndocrinologyQuestionStatus(status);
+    });
+
+    document.addEventListener('change', (event) => {
       const input = event.target.closest('[data-edit-field]');
       if (!input) return;
       const action = state.plan.actions.find((a) => a.id === input.dataset.editId);
@@ -5042,6 +5657,9 @@
         renderCurrent();
       } else if (event.key === PHARMACOLOGY_KEY) {
         pharmacology = loadPharmacology();
+        renderCurrent();
+      } else if (event.key === ENDOCRINOLOGY_KEY) {
+        endocrinology = loadEndocrinology();
         renderCurrent();
       }
     });
