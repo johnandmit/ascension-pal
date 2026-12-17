@@ -10,6 +10,7 @@
   const PHARMACOLOGY_KEY = 'ascensionPal.pharmacology.v1';
   const ENDOCRINOLOGY_KEY = 'ascensionPal.endocrinology.v1';
   const CHARISMA_KEY = 'ascensionPal.charisma.v1';
+  const DEBLOAT_KEY = 'ascensionPal.debloating.v1';
   const DEMO_NOTE = 'Demo only. Sample data, browser-local, no accounts or model connected.';
   const CLOUD_CONFIGURED = (() => {
     const cfg = window.ASCENSION_SUPABASE || {};
@@ -391,6 +392,22 @@
     { key: 'reflect', label: 'Reflected on one conversation' },
   ];
 
+  // Debloating wellbeing journal toolkit. A dated comfort and hydration
+  // journal, a routine calendar with independent day checkoffs and one
+  // editable reflection per week (stored under that week's Monday date).
+  // Qualitative only: no targets, scores, numbers or medical guidance.
+  const DEBLOAT_COMFORT_MAX = 600;
+  const DEBLOAT_HYDRATION_MAX = 600;
+  const DEBLOAT_REFLECTION_MAX = 1200;
+  const DEBLOAT_ROUTINE = [
+    { key: 'stretch', label: 'Gentle morning stretch' },
+    { key: 'meals', label: 'Sat down for regular meals' },
+    { key: 'water', label: 'Sipped water through the day' },
+    { key: 'move', label: 'Short walk or light movement' },
+    { key: 'pause', label: 'Took a slow breathing pause' },
+    { key: 'winddown', label: 'Unhurried wind-down before bed' },
+  ];
+
   const PRIORITY_ACTIONS = {
     skin: { title: 'Gentle evening cleanse', why: 'A small skin routine is easier to repeat than a long one.' },
     hair: { title: 'Wash and condition twice a week', why: 'A simple wash routine keeps hair looking deliberate.' },
@@ -478,6 +495,7 @@
   let pharmacology = loadPharmacology();
   let endocrinology = loadEndocrinology();
   let charisma = loadCharisma();
+  let debloating = loadDebloating();
   let endoFlashIndex = 0;
   let endoFlashRevealed = false;
   let endoTermQuery = '';
@@ -657,6 +675,16 @@
   function saveCharisma() {
     if (!storageOk) return;
     try { localStorage.setItem(CHARISMA_KEY, JSON.stringify(charisma)); }
+    catch (e) {
+      storageOk = false;
+      const warning = $('#storage-warning');
+      if (warning) warning.hidden = false;
+    }
+  }
+
+  function saveDebloating() {
+    if (!storageOk) return;
+    try { localStorage.setItem(DEBLOAT_KEY, JSON.stringify(debloating)); }
     catch (e) {
       storageOk = false;
       const warning = $('#storage-warning');
@@ -844,6 +872,9 @@
     } else if (target === 'charisma' || target === 'ntmaxing' || target === 'ntmaxing-charisma') {
       if (!state.setup.completed) return;
       focusToolkitSection('charisma-toolkit');
+    } else if (target === 'debloating' || target === 'debloat' || target === 'wellbeing') {
+      if (!state.setup.completed) return;
+      focusToolkitSection('debloating-toolkit');
     }
   }
 
@@ -1090,6 +1121,13 @@
         <h2>Conversation practice</h2>
         <p class="lede">${charismaStatusLine()}</p>
         <button class="btn btn-primary btn-block" data-action="open-charisma" data-focus-key="today-charisma" style="margin-top:16px">Open charisma toolkit</button>
+      </section>`);
+
+      parts.push(`<section class="card" id="today-debloating-card">
+        <p class="meta">Debloating</p>
+        <h2>Wellbeing journal</h2>
+        <p class="lede">${debloatStatusLine()}</p>
+        <button class="btn btn-primary btn-block" data-action="open-debloating" data-focus-key="today-debloating" style="margin-top:16px">Open wellbeing journal</button>
       </section>`);
 
       parts.push(`<section class="card">
@@ -1478,7 +1516,7 @@
       parts.push(skincareToolkitHTML());
       parts.push(hygieneToolkitHTML());
       parts.push(fashionToolkitHTML());
-      parts.push(pubertyToolkitHTML(), pharmacologyToolkitHTML(), endocrinologyToolkitHTML(), habitDashboardHTML(), charismaToolkitHTML());
+      parts.push(pubertyToolkitHTML(), pharmacologyToolkitHTML(), endocrinologyToolkitHTML(), habitDashboardHTML(), charismaToolkitHTML(), debloatingToolkitHTML());
       host.innerHTML = parts.join('') + '</div>';
       return;
     }
@@ -1529,7 +1567,7 @@
     parts.push(skincareToolkitHTML());
     parts.push(hygieneToolkitHTML());
     parts.push(fashionToolkitHTML());
-    parts.push(pubertyToolkitHTML(), pharmacologyToolkitHTML(), endocrinologyToolkitHTML(), habitDashboardHTML(), charismaToolkitHTML());
+    parts.push(pubertyToolkitHTML(), pharmacologyToolkitHTML(), endocrinologyToolkitHTML(), habitDashboardHTML(), charismaToolkitHTML(), debloatingToolkitHTML());
     host.innerHTML = parts.join('') + '</div>';
   }
 
@@ -5175,6 +5213,399 @@
     toast(any ? 'Weekly confidence checklist saved.' : 'Weekly checklist cleared for that week.');
   }
 
+  /* ---------- Debloating wellbeing journal toolkit ---------- */
+
+  function clampDebloatText(value, max) {
+    return String(value == null ? '' : value).slice(0, max);
+  }
+
+  function defaultDebloating() {
+    return { version: 1, journal: [], routine: {}, reflections: {} };
+  }
+
+  function normalizeDebloatJournal(raw) {
+    if (!Array.isArray(raw)) return [];
+    return raw.filter((entry) => entry && typeof entry === 'object')
+      .map((entry, index) => ({
+        id: String(entry.id || `debloat-journal-${index}`),
+        date: isHabitDate(entry.date) ? entry.date : '',
+        comfort: clampDebloatText(entry.comfort, DEBLOAT_COMFORT_MAX).trim(),
+        hydration: clampDebloatText(entry.hydration, DEBLOAT_HYDRATION_MAX).trim(),
+        createdAt: typeof entry.createdAt === 'string' ? entry.createdAt : '',
+        updatedAt: typeof entry.updatedAt === 'string' ? entry.updatedAt : '',
+      }))
+      .filter((entry) => entry.date && (entry.comfort || entry.hydration));
+  }
+
+  function normalizeDebloatRoutine(raw) {
+    const days = {};
+    if (!raw || typeof raw !== 'object') return days;
+    for (const [date, entry] of Object.entries(raw)) {
+      if (!isHabitDate(date) || !entry || typeof entry !== 'object') continue;
+      const ticks = {};
+      for (const item of DEBLOAT_ROUTINE) ticks[item.key] = entry[item.key] === true;
+      if (DEBLOAT_ROUTINE.some((item) => ticks[item.key])) days[date] = ticks;
+    }
+    return days;
+  }
+
+  function normalizeDebloatReflections(raw) {
+    const weeks = {};
+    if (!raw || typeof raw !== 'object') return weeks;
+    for (const [date, text] of Object.entries(raw)) {
+      if (!isHabitDate(date) || habitWeek(date) !== date || typeof text !== 'string') continue;
+      const clean = clampDebloatText(text, DEBLOAT_REFLECTION_MAX).trim();
+      if (clean) weeks[date] = clean;
+    }
+    return weeks;
+  }
+
+  function loadDebloating() {
+    const base = defaultDebloating();
+    if (!storageOk) return base;
+    try {
+      const raw = localStorage.getItem(DEBLOAT_KEY);
+      if (!raw) return base;
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object') return base;
+      return {
+        version: 1,
+        journal: normalizeDebloatJournal(parsed.journal),
+        routine: normalizeDebloatRoutine(parsed.routine),
+        reflections: normalizeDebloatReflections(parsed.reflections),
+      };
+    } catch (e) { return base; }
+  }
+
+  function sortedDebloatJournal() {
+    return debloating.journal.slice().sort((a, b) => b.date.localeCompare(a.date)
+      || String(b.createdAt).localeCompare(String(a.createdAt)));
+  }
+
+  function debloatStatusLine() {
+    const entries = debloating.journal.length;
+    const days = Object.keys(debloating.routine).length;
+    const weeks = Object.keys(debloating.reflections).length;
+    return `${entries} journal entr${entries === 1 ? 'y' : 'ies'} · ${days} routine day${days === 1 ? '' : 's'} · ${weeks} weekly reflection${weeks === 1 ? '' : 's'} saved.`;
+  }
+
+  function debloatJournalEntryHTML(entry) {
+    return `<article class="item debloat-journal" data-journal-id="${esc(entry.id)}">
+      <div class="item-body">
+        <p class="item-date">${esc(formatLong(entry.date))}</p>
+        ${entry.comfort ? `<p class="item-text"><strong>Comfort:</strong> ${esc(entry.comfort)}</p>` : ''}
+        ${entry.hydration ? `<p class="item-text"><strong>Hydration:</strong> ${esc(entry.hydration)}</p>` : ''}
+        <details class="skincare-product-edit">
+          <summary>Edit journal entry</summary>
+          <form data-form="debloat-journal-edit" data-id="${esc(entry.id)}" novalidate style="margin-top:12px">
+            <label class="field" style="margin-top:0">
+              <span class="field-label">Date</span>
+              <input id="debloat-journal-edit-date-${esc(entry.id)}" name="date" type="date" value="${esc(entry.date)}" required>
+            </label>
+            <label class="field">
+              <span class="field-label">Comfort notice</span>
+              <textarea id="debloat-journal-edit-comfort-${esc(entry.id)}" name="comfort" maxlength="${DEBLOAT_COMFORT_MAX}">${esc(entry.comfort)}</textarea>
+            </label>
+            <label class="field">
+              <span class="field-label">Hydration notice</span>
+              <textarea id="debloat-journal-edit-hydration-${esc(entry.id)}" name="hydration" maxlength="${DEBLOAT_HYDRATION_MAX}">${esc(entry.hydration)}</textarea>
+            </label>
+            <p class="field-error" data-debloat-journal-edit-error hidden>Add a date and at least one comfort or hydration note before saving.</p>
+            <button class="btn btn-secondary btn-sm" type="submit" data-focus-key="debloat-journal-save-${esc(entry.id)}" style="margin-top:12px">Save journal entry</button>
+          </form>
+        </details>
+      </div>
+      <button class="btn btn-text" type="button" data-action="debloat-journal-remove" data-id="${esc(entry.id)}" data-focus-key="debloat-journal-remove-${esc(entry.id)}" aria-label="Delete journal entry for ${esc(entry.date)}">Delete</button>
+    </article>`;
+  }
+
+  function debloatJournalHTML() {
+    const entries = sortedDebloatJournal();
+    return `<section class="card" id="debloat-journal" aria-labelledby="debloat-journal-heading">
+        <div class="section-head"><h2 id="debloat-journal-heading">Daily comfort and hydration journal</h2><span class="pill">${entries.length} ${entries.length === 1 ? 'entry' : 'entries'}</span></div>
+        <p class="lede">Write what you noticed about comfort and hydration today in your own words. These are personal observations, not measurements — no numbers, targets or scores.</p>
+        <p class="field-help">Private to this browser. Nothing here is posted, published or sent anywhere.</p>
+        <form data-form="debloat-journal" novalidate class="stack" style="margin-top:16px">
+          <label class="field" style="margin-top:0">
+            <span class="field-label">Journal date</span>
+            <input id="debloat-journal-date" name="date" type="date" value="${esc(todayISO())}" required>
+          </label>
+          <label class="field">
+            <span class="field-label">Comfort notice</span>
+            <textarea id="debloat-journal-comfort" name="comfort" maxlength="${DEBLOAT_COMFORT_MAX}" placeholder="e.g. Felt comfortable through the afternoon; clothes sat easily."></textarea>
+          </label>
+          <label class="field">
+            <span class="field-label">Hydration notice</span>
+            <textarea id="debloat-journal-hydration" name="hydration" maxlength="${DEBLOAT_HYDRATION_MAX}" placeholder="e.g. Sipped water with meals and kept a bottle nearby."></textarea>
+          </label>
+          <p class="field-error" id="debloat-journal-error" hidden>Add a date and at least one comfort or hydration note before saving.</p>
+          <button class="btn btn-primary btn-block" type="submit" data-focus-key="debloat-journal-add" style="margin-top:8px">Save journal entry</button>
+        </form>
+        ${entries.length
+          ? `<div class="item-list">${entries.map((entry) => debloatJournalEntryHTML(entry)).join('')}</div>`
+          : '<p class="lede" style="margin-top:16px">No journal entries saved yet. Add a dated note about comfort or hydration in your own words.</p>'}
+      </section>`;
+  }
+
+  function debloatRoutineTicks(date) {
+    return debloating.routine[date] || {};
+  }
+
+  function debloatRoutineMeta(date) {
+    const label = $('#debloat-routine-label');
+    if (label) label.textContent = `Showing routine checkoffs for ${formatLong(date)}.`;
+    const pill = $('#debloat-routine-pill');
+    if (pill) pill.textContent = formatShort(date);
+  }
+
+  function debloatRoutineHistoryHTML() {
+    const days = Object.keys(debloating.routine).sort().reverse();
+    if (!days.length) return '<p class="field-help">No routine days saved yet.</p>';
+    return days.map((date) => {
+      const ticks = debloatRoutineTicks(date);
+      const ticked = DEBLOAT_ROUTINE.filter((item) => ticks[item.key]);
+      return `<div class="card-soft stack">
+        <div class="section-head"><strong>${esc(formatLong(date))}</strong><span class="pill">${ticked.length} of ${DEBLOAT_ROUTINE.length}</span></div>
+        <p class="item-text">${esc(ticked.map((item) => item.label).join(' · '))}</p>
+        <button class="btn btn-secondary btn-sm" type="button" data-action="debloat-day-open" data-id="${esc(date)}" data-focus-key="debloat-day-open-${esc(date)}">Open day</button>
+      </div>`;
+    }).join('');
+  }
+
+  function debloatRoutineHTML() {
+    const today = todayISO();
+    const ticks = debloatRoutineTicks(today);
+    return `<section class="card" id="debloat-routine" aria-labelledby="debloat-routine-heading">
+        <div class="section-head"><h2 id="debloat-routine-heading">Routine calendar</h2><span class="pill" id="debloat-routine-pill">${esc(formatShort(today))}</span></div>
+        <p class="lede">Tick the simple routines you did on a day. Each day is stored on its own, so a new day never overwrites an earlier one.</p>
+        <form data-form="debloat-routine" novalidate class="stack" style="margin-top:16px">
+          <label class="field" style="margin-top:0">
+            <span class="field-label">Pick a day</span>
+            <input id="debloat-routine-date" name="date" type="date" value="${esc(today)}" max="${esc(today)}" required>
+          </label>
+          <p class="field-help" id="debloat-routine-label">Showing routine checkoffs for ${esc(formatLong(today))}.</p>
+          <div class="stack" style="gap:8px">
+            ${DEBLOAT_ROUTINE.map((item) => `<label class="check-row" style="margin-top:0"><input id="debloat-routine-${esc(item.key)}" type="checkbox" name="${esc(item.key)}" data-debloat-routine="${esc(item.key)}"${ticks[item.key] ? ' checked' : ''}><span>${esc(item.label)}</span></label>`).join('')}
+          </div>
+          <button class="btn btn-primary btn-block" type="submit" data-focus-key="debloat-routine-save">Save routine day</button>
+        </form>
+        <h3 style="margin-top:24px">Saved routine days</h3>
+        <div class="stack" id="debloat-routine-history" aria-live="polite">${debloatRoutineHistoryHTML()}</div>
+      </section>`;
+  }
+
+  function debloatWeekMeta(week) {
+    const label = $('#debloat-week-label');
+    if (label) label.textContent = `Showing week of ${formatLong(week)}.`;
+    const pill = $('#debloat-week-pill');
+    if (pill) pill.textContent = `Week of ${formatShort(week)}`;
+  }
+
+  function debloatWeekHistoryHTML() {
+    const weeks = Object.keys(debloating.reflections).sort().reverse();
+    if (!weeks.length) return '<p class="field-help">No weekly reflections saved yet.</p>';
+    return weeks.map((week) => `<div class="card-soft stack">
+        <div class="section-head"><strong>Week of ${esc(formatShort(week))}</strong><span class="pill">Saved</span></div>
+        <p class="item-text" style="white-space:pre-wrap">${esc(debloating.reflections[week])}</p>
+        <div class="btn-row">
+          <button class="btn btn-secondary btn-sm" type="button" data-action="debloat-week-open" data-id="${esc(week)}" data-focus-key="debloat-week-open-${esc(week)}">Open week</button>
+          <button class="btn btn-text" type="button" data-action="debloat-week-remove" data-id="${esc(week)}" data-focus-key="debloat-week-remove-${esc(week)}" aria-label="Delete reflection for week of ${esc(week)}">Delete</button>
+        </div>
+      </div>`).join('');
+  }
+
+  function debloatWeekHTML() {
+    const today = todayISO();
+    const week = habitWeek(today);
+    return `<section class="card" id="debloat-week" aria-labelledby="debloat-week-heading">
+        <div class="section-head"><h2 id="debloat-week-heading">Weekly reflection</h2><span class="pill" id="debloat-week-pill">Week of ${esc(formatShort(week))}</span></div>
+        <p class="lede">Write one short reflection for the week: what felt comfortable, what helped your routine and what you want to remember next week.</p>
+        <p class="field-help">Pick any day in a week. Each week’s reflection is saved separately under that week, so weeks never overwrite each other.</p>
+        <form data-form="debloat-week" novalidate class="stack" style="margin-top:16px">
+          <label class="field" style="margin-top:0">
+            <span class="field-label">Pick a day in the week</span>
+            <input id="debloat-week-date" name="date" type="date" value="${esc(week)}" max="${esc(today)}" required>
+          </label>
+          <p class="field-help" id="debloat-week-label">Showing week of ${esc(formatLong(week))}.</p>
+          <label class="field">
+            <span class="field-label">Weekly reflection</span>
+            <textarea id="debloat-week-text" name="text" maxlength="${DEBLOAT_REFLECTION_MAX}" placeholder="e.g. Steady meals and a short walk most days felt easier; I want to keep the evening wind-down.">${esc(debloating.reflections[week] || '')}</textarea>
+          </label>
+          <p class="field-error" id="debloat-week-error" hidden>Add a reflection before saving.</p>
+          <button class="btn btn-primary btn-block" type="submit" data-focus-key="debloat-week-save">Save weekly reflection</button>
+        </form>
+        <h3 style="margin-top:24px">Saved weeks</h3>
+        <div class="stack" id="debloat-week-history" aria-live="polite">${debloatWeekHistoryHTML()}</div>
+      </section>`;
+  }
+
+  function debloatingToolkitHTML() {
+    return `<section id="debloating-toolkit" class="stack-lg" aria-labelledby="debloating-heading">
+      <section class="card">
+        <p class="meta">Debloating</p>
+        <h2 id="debloating-heading" style="margin-top:8px">Neutral wellbeing journal</h2>
+        <p class="lede">A private place to notice daily comfort and hydration, tick a simple routine calendar and write a weekly reflection. Everything stays in this browser; nothing is posted, published, scored or shared.</p>
+        <p class="field-help">Saved in this browser only. No account, network call, AI service or external page is loaded. Your existing goals, photos and progress stay where they are.</p>
+        <p class="fineprint">A personal record only — not medical advice. If you feel unwell or worried about your health, talk to a GP or health professional.</p>
+      </section>
+      ${debloatJournalHTML()}
+      ${debloatRoutineHTML()}
+      ${debloatWeekHTML()}
+    </section>`;
+  }
+
+  function saveDebloatJournal() {
+    const dateEl = $('#debloat-journal-date');
+    const comfortEl = $('#debloat-journal-comfort');
+    const hydrationEl = $('#debloat-journal-hydration');
+    const error = $('#debloat-journal-error');
+    const date = dateEl ? dateEl.value : '';
+    const comfort = comfortEl ? clampDebloatText(comfortEl.value, DEBLOAT_COMFORT_MAX).trim() : '';
+    const hydration = hydrationEl ? clampDebloatText(hydrationEl.value, DEBLOAT_HYDRATION_MAX).trim() : '';
+    if (!isHabitDate(date) || (!comfort && !hydration)) {
+      if (error) {
+        error.textContent = 'Add a date and at least one comfort or hydration note before saving.';
+        error.hidden = false;
+      }
+      if (!isHabitDate(date) && dateEl) dateEl.focus();
+      else if (!comfort && comfortEl) comfortEl.focus();
+      else if (hydrationEl) hydrationEl.focus();
+      return;
+    }
+    debloating.journal.push({
+      id: uid('debloat-journal'),
+      date,
+      comfort,
+      hydration,
+      createdAt: new Date().toISOString(),
+      updatedAt: '',
+    });
+    saveDebloating();
+    renderCurrent();
+    toast('Journal entry saved in this browser.');
+  }
+
+  function updateDebloatJournal(form) {
+    const entry = debloating.journal.find((item) => item.id === form.dataset.id);
+    if (!entry) return;
+    const dateField = form.elements.namedItem('date');
+    const comfortField = form.elements.namedItem('comfort');
+    const hydrationField = form.elements.namedItem('hydration');
+    const date = dateField ? dateField.value : '';
+    const comfort = comfortField ? clampDebloatText(comfortField.value, DEBLOAT_COMFORT_MAX).trim() : '';
+    const hydration = hydrationField ? clampDebloatText(hydrationField.value, DEBLOAT_HYDRATION_MAX).trim() : '';
+    const error = form.querySelector('[data-debloat-journal-edit-error]');
+    if (!isHabitDate(date) || (!comfort && !hydration)) {
+      if (error) {
+        error.textContent = 'Add a date and at least one comfort or hydration note before saving.';
+        error.hidden = false;
+      }
+      if (!isHabitDate(date) && dateField) dateField.focus();
+      else if (!comfort && comfortField) comfortField.focus();
+      else if (hydrationField) hydrationField.focus();
+      return;
+    }
+    entry.date = date;
+    entry.comfort = comfort;
+    entry.hydration = hydration;
+    entry.updatedAt = new Date().toISOString();
+    saveDebloating();
+    renderCurrent();
+    toast('Journal entry updated.');
+  }
+
+  function removeDebloatJournal(id) {
+    debloating.journal = debloating.journal.filter((entry) => entry.id !== id);
+    saveDebloating();
+    renderCurrent();
+    toast('Journal entry deleted.');
+  }
+
+  function selectDebloatDay(form, date) {
+    if (!isHabitDate(date) || date > todayISO()) return;
+    const dateField = form.elements.namedItem('date');
+    if (dateField) dateField.value = date;
+    const ticks = debloatRoutineTicks(date);
+    for (const item of DEBLOAT_ROUTINE) {
+      const box = form.elements.namedItem(item.key);
+      if (box) box.checked = ticks[item.key] === true;
+    }
+    debloatRoutineMeta(date);
+  }
+
+  function saveDebloatRoutine(form) {
+    const dateField = form.elements.namedItem('date');
+    const date = dateField ? dateField.value : '';
+    if (!isHabitDate(date) || date > todayISO()) {
+      toast('Pick a valid date in the current or a past day.');
+      return;
+    }
+    const ticks = {};
+    let any = false;
+    for (const item of DEBLOAT_ROUTINE) {
+      const box = form.elements.namedItem(item.key);
+      ticks[item.key] = !!(box && box.checked);
+      if (ticks[item.key]) any = true;
+    }
+    if (any) debloating.routine[date] = ticks;
+    else delete debloating.routine[date];
+    saveDebloating();
+    const history = $('#debloat-routine-history');
+    if (history) history.innerHTML = debloatRoutineHistoryHTML();
+    debloatRoutineMeta(date);
+    toast(any ? 'Routine day saved.' : 'Routine checkoffs cleared for that day.');
+  }
+
+  function selectDebloatWeek(form, date) {
+    if (!isHabitDate(date) || date > todayISO()) return;
+    const week = habitWeek(date);
+    const fields = form.elements;
+    const dateField = fields.namedItem('date');
+    if (dateField) dateField.value = week;
+    const textField = fields.namedItem('text');
+    if (textField) textField.value = debloating.reflections[week] || '';
+    const error = form.querySelector('#debloat-week-error');
+    if (error) error.hidden = true;
+    debloatWeekMeta(week);
+  }
+
+  function saveDebloatWeek(form) {
+    const dateField = form.elements.namedItem('date');
+    const textField = form.elements.namedItem('text');
+    const error = form.querySelector('#debloat-week-error');
+    const date = dateField ? dateField.value : '';
+    const text = textField ? clampDebloatText(textField.value, DEBLOAT_REFLECTION_MAX).trim() : '';
+    if (date > todayISO()) {
+      toast('Pick a valid date in the current or a past week.');
+      return;
+    }
+    if (!isHabitDate(date) || !text) {
+      if (error) {
+        error.textContent = 'Add a reflection before saving.';
+        error.hidden = false;
+      }
+      if (!isHabitDate(date) && dateField) dateField.focus();
+      else if (textField) textField.focus();
+      return;
+    }
+    const week = habitWeek(date);
+    debloating.reflections[week] = text;
+    saveDebloating();
+    if (dateField) dateField.value = week;
+    const history = $('#debloat-week-history');
+    if (history) history.innerHTML = debloatWeekHistoryHTML();
+    debloatWeekMeta(week);
+    toast('Weekly reflection saved in this browser.');
+  }
+
+  function removeDebloatWeek(week) {
+    if (!debloating.reflections[week]) return;
+    delete debloating.reflections[week];
+    saveDebloating();
+    renderCurrent();
+    toast('Weekly reflection deleted.');
+  }
+
   /* ---------- Products ---------- */
 
   function renderProducts() {
@@ -5617,6 +6048,7 @@
       pharmacology,
       endocrinology,
       charisma,
+      debloating,
     });
     toast('Demo data export started.');
   }
@@ -5640,6 +6072,7 @@
     pharmacology = defaultPharmacology();
     endocrinology = defaultEndocrinology();
     charisma = defaultCharisma();
+    debloating = defaultDebloating();
     endoFlashIndex = 0;
     endoFlashRevealed = false;
     endoTermQuery = '';
@@ -5651,6 +6084,7 @@
       try { localStorage.removeItem(PHARMACOLOGY_KEY); } catch (e) { /* no-op */ }
       try { localStorage.removeItem(ENDOCRINOLOGY_KEY); } catch (e) { /* no-op */ }
       try { localStorage.removeItem(CHARISMA_KEY); } catch (e) { /* no-op */ }
+      try { localStorage.removeItem(DEBLOAT_KEY); } catch (e) { /* no-op */ }
     }
     confirmDelete = false;
     setupConsent = false;
@@ -5795,6 +6229,25 @@
       else if (action === 'open-pharmacology') focusToolkitSection('pharmacology-toolkit');
       else if (action === 'open-endocrinology') focusToolkitSection('endocrinology-toolkit');
       else if (action === 'open-charisma') focusToolkitSection('charisma-toolkit');
+      else if (action === 'open-debloating') focusToolkitSection('debloating-toolkit');
+      else if (action === 'debloat-journal-remove') removeDebloatJournal(id);
+      else if (action === 'debloat-day-open') {
+        const form = $('[data-form="debloat-routine"]');
+        if (form) {
+          selectDebloatDay(form, id);
+          const dateField = form.elements.namedItem('date');
+          if (dateField) dateField.focus();
+        }
+      }
+      else if (action === 'debloat-week-open') {
+        const form = $('[data-form="debloat-week"]');
+        if (form) {
+          selectDebloatWeek(form, id);
+          const dateField = form.elements.namedItem('date');
+          if (dateField) dateField.focus();
+        }
+      }
+      else if (action === 'debloat-week-remove') removeDebloatWeek(id);
       else if (action === 'charisma-practice-done') toggleCharismaPracticeDone(id);
       else if (action === 'charisma-practice-remove') removeCharismaPractice(id);
       else if (action === 'charisma-journal-remove') removeCharismaJournal(id);
@@ -6079,6 +6532,18 @@
       } else if (event.target.matches('[data-form="charisma-week"]')) {
         event.preventDefault();
         saveCharismaWeek(event.target);
+      } else if (event.target.matches('[data-form="debloat-journal"]')) {
+        event.preventDefault();
+        saveDebloatJournal();
+      } else if (event.target.matches('[data-form="debloat-journal-edit"]')) {
+        event.preventDefault();
+        updateDebloatJournal(event.target);
+      } else if (event.target.matches('[data-form="debloat-routine"]')) {
+        event.preventDefault();
+        saveDebloatRoutine(event.target);
+      } else if (event.target.matches('[data-form="debloat-week"]')) {
+        event.preventDefault();
+        saveDebloatWeek(event.target);
       }
     });
 
@@ -6152,6 +6617,22 @@
     });
 
     document.addEventListener('change', (event) => {
+      if (event.target.id === 'debloat-routine-date') {
+        selectDebloatDay(event.target.form, event.target.value);
+        return;
+      }
+      if (event.target.id === 'debloat-week-date') {
+        selectDebloatWeek(event.target.form, event.target.value);
+        return;
+      }
+      const routine = event.target.closest('[data-debloat-routine]');
+      if (routine) {
+        const form = routine.closest('form[data-form="debloat-routine"]');
+        if (form) saveDebloatRoutine(form);
+      }
+    });
+
+    document.addEventListener('change', (event) => {
       const input = event.target.closest('[data-edit-field]');
       if (!input) return;
       const action = state.plan.actions.find((a) => a.id === input.dataset.editId);
@@ -6190,6 +6671,9 @@
         renderCurrent();
       } else if (event.key === CHARISMA_KEY) {
         charisma = loadCharisma();
+        renderCurrent();
+      } else if (event.key === DEBLOAT_KEY) {
+        debloating = loadDebloating();
         renderCurrent();
       }
     });

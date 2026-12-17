@@ -32,6 +32,7 @@ PUBERTY_KEY = "ascensionPal.puberty.v1"
 PHARMACOLOGY_KEY = "ascensionPal.pharmacology.v1"
 ENDOCRINOLOGY_KEY = "ascensionPal.endocrinology.v1"
 CHARISMA_KEY = "ascensionPal.charisma.v1"
+DEBLOAT_KEY = "ascensionPal.debloating.v1"
 RESULTS = []
 
 
@@ -247,6 +248,17 @@ def charisma_stored(page):
 def open_charisma(page):
     page.click('[data-action="open-charisma"]')
     visible(page, "#charisma-toolkit")
+
+
+def debloat_stored(page):
+    return page.evaluate(
+        f"() => {{ const raw = localStorage.getItem('{DEBLOAT_KEY}'); return raw ? JSON.parse(raw) : null; }}"
+    )
+
+
+def open_debloating(page):
+    page.click('[data-action="open-debloating"]')
+    visible(page, "#debloating-toolkit")
 
 
 def app_today(page):
@@ -3110,6 +3122,399 @@ def test_charisma_additive_state(page, context, errors):
     print("      old state, photo results and other toolkits stayed byte-identical; export and delete-all include charisma")
 
 
+@scenario("Debloating toolkit: journal, routine calendar and weekly reflection persist and delete")
+def test_debloating_toolkit(page, context, errors):
+    page.set_default_timeout(8000)
+    goto(page)
+    setup(page)
+    visible(page, "#view-today")
+    assert_text(page, "0 journal entries · 0 routine days · 0 weekly reflections saved.")
+    open_debloating(page)
+    assert page.is_visible("#view-plan")
+    assert_text(page, "Neutral wellbeing journal")
+    assert page.locator("#debloating-toolkit script, #debloating-toolkit iframe, #debloating-toolkit img").count() == 0
+    assert page.locator('#debloating-toolkit input[type="number"]').count() == 0, "journal must be qualitative: no numeric inputs"
+    assert page.locator(".debloat-journal").count() == 0
+    assert_text(page, "No journal entries saved yet")
+    assert_text(page, "No routine days saved yet")
+    assert_text(page, "No weekly reflections saved yet")
+    toolkit_text = page.locator("#debloating-toolkit").inner_text().lower()
+    for token in (
+        "dehydrat", "detox", "restrict", "calorie", "laxative", "diuretic", "supplement",
+        "fasting", "skip meals", "cut out", "cut back", "eliminate", "must drink",
+        "should drink", "litre", "ounces", "weight loss",
+    ):
+        assert token not in toolkit_text, f"forbidden medical or restriction language in toolkit: {token}"
+
+    # Journal: empty refused, create, edit.
+    page.click('[data-form="debloat-journal"] button[type="submit"]')
+    page.wait_for_timeout(180)
+    assert page.locator("#debloat-journal-error").is_visible(), "empty journal entry must be refused"
+    assert debloat_stored(page) is None, "refused entry must not be stored"
+    page.fill("#debloat-journal-date", "2025-02-04")
+    page.fill("#debloat-journal-comfort", "Felt comfortable after lunch; clothes sat easily.")
+    page.fill("#debloat-journal-hydration", "Sipped water with meals and kept a bottle nearby.")
+    page.click('[data-form="debloat-journal"] button[type="submit"]')
+    wait_text(page, "Felt comfortable after lunch")
+    journal_data = debloat_stored(page)["journal"]
+    assert len(journal_data) == 1, journal_data
+    journal = journal_data[0]
+    assert journal["date"] == "2025-02-04", journal
+    assert journal["comfort"] == "Felt comfortable after lunch; clothes sat easily.", journal
+    assert journal["hydration"] == "Sipped water with meals and kept a bottle nearby.", journal
+    assert journal["updatedAt"] == "", journal
+    assert page.locator(".debloat-journal").count() == 1
+
+    journal_card = page.locator(f'.debloat-journal[data-journal-id="{journal["id"]}"]')
+    journal_card.locator("summary", has_text="Edit journal entry").click()
+    journal_card.locator('input[name="date"]').fill("2025-02-05")
+    journal_card.locator('textarea[name="comfort"]').fill("Light and at ease through the evening.")
+    journal_card.locator('textarea[name="hydration"]').fill("Water bottle stayed on the desk.")
+    journal_card.locator('button[type="submit"]').click()
+    wait_text(page, "Light and at ease through the evening.")
+    edited_journal = next(
+        item for item in debloat_stored(page)["journal"] if item["id"] == journal["id"]
+    )
+    assert edited_journal["date"] == "2025-02-05", edited_journal
+    assert edited_journal["comfort"] == "Light and at ease through the evening.", edited_journal
+    assert edited_journal["hydration"] == "Water bottle stayed on the desk.", edited_journal
+    assert edited_journal["updatedAt"], "journal edit must stamp updatedAt"
+
+    # Routine calendar: two days keep independent checkoffs.
+    page.fill("#debloat-routine-date", "2025-03-04")
+    page.wait_for_timeout(180)
+    assert page.input_value("#debloat-routine-date") == "2025-03-04"
+    assert "Showing routine checkoffs for" in page.locator("#debloat-routine-label").inner_text()
+    page.check("#debloat-routine-stretch")
+    page.wait_for_timeout(200)
+    page.check("#debloat-routine-water")
+    page.wait_for_timeout(200)
+    routine = debloat_stored(page)["routine"]
+    assert set(routine) == {"2025-03-04"}, routine
+    assert routine["2025-03-04"]["stretch"] is True and routine["2025-03-04"]["water"] is True, routine
+    assert routine["2025-03-04"]["meals"] is False, routine
+
+    page.fill("#debloat-routine-date", "2025-03-05")
+    page.wait_for_timeout(180)
+    assert page.input_value("#debloat-routine-date") == "2025-03-05"
+    assert page.locator("#debloat-routine-stretch").is_checked() is False, "new day must start from its own ticks"
+    assert page.locator("#debloat-routine-water").is_checked() is False
+    page.check("#debloat-routine-meals")
+    page.wait_for_timeout(200)
+    routine = debloat_stored(page)["routine"]
+    assert set(routine) == {"2025-03-04", "2025-03-05"}, routine
+    assert routine["2025-03-05"]["meals"] is True and routine["2025-03-05"]["stretch"] is False, routine
+    assert routine["2025-03-04"]["stretch"] is True and routine["2025-03-04"]["meals"] is False, routine
+
+    # Weekly reflection: empty refused, two weeks never overwrite each other, edit one.
+    page.click('[data-form="debloat-week"] button[type="submit"]')
+    page.wait_for_timeout(180)
+    assert page.locator("#debloat-week-error").is_visible(), "empty weekly reflection must be refused"
+    assert debloat_stored(page)["reflections"] == {}
+    page.fill("#debloat-week-date", "2025-01-08")
+    page.wait_for_function(
+        "() => document.querySelector('#debloat-week-date').value === '2025-01-06'",
+        timeout=3000,
+    )
+    assert "Showing week of" in page.locator("#debloat-week-label").inner_text()
+    page.fill("#debloat-week-text", "Steady meals made the week feel calmer.")
+    page.click('[data-form="debloat-week"] button[type="submit"]')
+    page.wait_for_timeout(200)
+    reflections = debloat_stored(page)["reflections"]
+    assert list(reflections) == ["2025-01-06"], reflections
+    assert reflections["2025-01-06"] == "Steady meals made the week feel calmer.", reflections
+
+    page.fill("#debloat-week-date", "2025-01-14")
+    page.wait_for_function(
+        "() => document.querySelector('#debloat-week-date').value === '2025-01-13'",
+        timeout=3000,
+    )
+    assert page.input_value("#debloat-week-text") == "", "new week must start from its own reflection"
+    page.fill("#debloat-week-text", "The evening wind-down helped me pause.")
+    page.click('[data-form="debloat-week"] button[type="submit"]')
+    page.wait_for_timeout(200)
+    reflections = debloat_stored(page)["reflections"]
+    assert set(reflections) == {"2025-01-06", "2025-01-13"}, reflections
+    assert reflections["2025-01-13"] == "The evening wind-down helped me pause.", reflections
+    assert reflections["2025-01-06"] == "Steady meals made the week feel calmer.", reflections
+
+    page.click('[data-action="debloat-week-open"][data-id="2025-01-06"]')
+    page.wait_for_timeout(180)
+    assert page.input_value("#debloat-week-date") == "2025-01-06"
+    assert page.input_value("#debloat-week-text") == "Steady meals made the week feel calmer."
+    page.fill("#debloat-week-text", "Steady meals and short walks made the week feel calmer.")
+    page.click('[data-form="debloat-week"] button[type="submit"]')
+    page.wait_for_timeout(200)
+    reflections = debloat_stored(page)["reflections"]
+    assert reflections["2025-01-06"] == "Steady meals and short walks made the week feel calmer.", reflections
+    assert reflections["2025-01-13"] == "The evening wind-down helped me pause.", reflections
+
+    # Reload: Today status, saved entries, routine days and both weeks survive.
+    page.reload(wait_until="domcontentloaded")
+    visible(page, "#view-today")
+    assert_text(page, "1 journal entry · 2 routine days · 2 weekly reflections saved.")
+    open_debloating(page)
+    assert_text(page, "Light and at ease through the evening.")
+    assert_text(page, "Water bottle stayed on the desk.")
+    assert page.locator("#debloat-routine-history .card-soft").count() == 2
+    routine_history = page.locator("#debloat-routine-history").inner_text()
+    assert "2 of 6" in routine_history and "1 of 6" in routine_history, routine_history
+    assert page.locator("#debloat-week-history .card-soft").count() == 2
+    week_history = page.locator("#debloat-week-history").inner_text()
+    assert "Steady meals and short walks made the week feel calmer." in week_history, week_history
+    assert "The evening wind-down helped me pause." in week_history, week_history
+    assert_no_overflow(page, "debloating toolkit at 390")
+    shot_scrolled(page, "40-debloating-toolkit-390.png", "#debloating-toolkit")
+
+    page.click('[data-action="debloat-day-open"][data-id="2025-03-04"]')
+    page.wait_for_timeout(180)
+    assert page.input_value("#debloat-routine-date") == "2025-03-04"
+    assert page.locator("#debloat-routine-stretch").is_checked()
+    assert page.locator("#debloat-routine-water").is_checked()
+    assert page.locator("#debloat-routine-meals").is_checked() is False
+    page.click('[data-action="debloat-day-open"][data-id="2025-03-05"]')
+    page.wait_for_timeout(180)
+    assert page.input_value("#debloat-routine-date") == "2025-03-05"
+    assert page.locator("#debloat-routine-meals").is_checked()
+    assert page.locator("#debloat-routine-stretch").is_checked() is False
+
+    page.click('[data-action="debloat-week-open"][data-id="2025-01-13"]')
+    page.wait_for_timeout(180)
+    assert page.input_value("#debloat-week-date") == "2025-01-13"
+    assert page.input_value("#debloat-week-text") == "The evening wind-down helped me pause."
+
+    # Delete journal entry and one week; the other week and routine days remain.
+    page.click(f'[data-action="debloat-journal-remove"][data-id="{journal["id"]}"]')
+    page.wait_for_timeout(180)
+    assert debloat_stored(page)["journal"] == [], debloat_stored(page)["journal"]
+    assert page.locator(".debloat-journal").count() == 0
+    page.click('[data-action="debloat-week-remove"][data-id="2025-01-13"]')
+    page.wait_for_timeout(180)
+    reflections = debloat_stored(page)["reflections"]
+    assert list(reflections) == ["2025-01-06"], reflections
+    assert debloat_stored(page)["routine"]["2025-03-04"]["stretch"] is True
+
+    page.reload(wait_until="domcontentloaded")
+    visible(page, "#view-today")
+    assert_text(page, "0 journal entries · 2 routine days · 1 weekly reflection saved.")
+    open_debloating(page)
+    assert_text(page, "No journal entries saved yet")
+    assert page.locator("#debloat-week-history .card-soft").count() == 1
+    assert_text(page, "Steady meals and short walks made the week feel calmer.")
+    assert page.locator("#debloat-routine-history .card-soft").count() == 2
+    print("      journal create/edit/delete, independent routine days and isolated weekly reflections survived reload")
+
+
+@scenario("Debloating toolkit opens from Today and from a cold #debloating link")
+def test_debloating_entry_points(page, context, errors):
+    page.set_default_timeout(8000)
+    goto(page)
+    setup(page)
+    visible(page, "#view-today")
+    assert_text(page, "Debloating")
+    assert_text(page, "0 journal entries · 0 routine days · 0 weekly reflections saved.")
+    assert page.locator("#today-debloating-card").is_visible()
+    open_debloating(page)
+    assert page.is_visible("#view-plan")
+    assert page.locator("#debloat-journal-date").is_visible()
+    assert page.locator('.tab[data-view="plan"]').get_attribute("aria-current") == "page"
+    page.wait_for_function(
+        """() => {
+            const r = document.getElementById('debloating-toolkit').getBoundingClientRect();
+            return r.bottom > 0 && r.top < window.innerHeight;
+        }""",
+        timeout=4000,
+    )
+    placement = page.evaluate(
+        """() => {
+            const section = document.getElementById('debloating-toolkit');
+            const r = section.getBoundingClientRect();
+            const heading = section.querySelector('h2').getBoundingClientRect();
+            return {
+                top: Math.round(r.top), height: window.innerHeight, scrollY: Math.round(window.scrollY),
+                headingTop: Math.round(heading.top), headingBottom: Math.round(heading.bottom),
+            };
+        }"""
+    )
+    assert -1 <= placement["top"] < placement["height"], placement
+    assert -1 <= placement["headingTop"] and placement["headingBottom"] <= placement["height"], placement
+    assert placement["scrollY"] > 0, f"debloating toolkit did not scroll into view: {placement}"
+    assert_no_overflow(page, "debloating entry at 390")
+
+    page.goto(BASE + "#debloating", wait_until="domcontentloaded")
+    visible(page, "#debloating-toolkit")
+    assert page.is_visible("#view-plan")
+    assert page.locator(".debloat-journal").count() == 0
+    page.reload(wait_until="domcontentloaded")
+    visible(page, "#debloating-toolkit")
+    assert page.is_visible("#view-plan")
+    shot_scrolled(page, "41-debloating-entry-390.png", "#debloating-toolkit")
+
+    # A cold entry without setup must not bypass setup. The labelled sample
+    # profile completes setup and then honours the pending #debloating link.
+    page.evaluate("() => localStorage.clear()")
+    page.reload(wait_until="domcontentloaded")
+    visible(page, "#view-setup")
+    assert page.locator("#debloating-toolkit").count() == 0, "deep link must not bypass setup"
+    page.click("#setup-load-sample")
+    visible(page, "#debloating-toolkit")
+    assert page.is_visible("#view-plan")
+    assert stored(page)["sampleProfile"] is True
+    assert page.locator(".debloat-journal").count() == 0, "sample profile must not invent journal entries"
+    assert debloat_stored(page) is None, "sample profile must leave the debloating key empty"
+    print("      Today button, cold/reload #debloating and setup-respecting sample entry all opened the toolkit")
+
+
+@scenario("Debloating build is additive: existing goals, photos, progress and toolkits survive")
+def test_debloating_additive_state(page, context, errors):
+    page.set_default_timeout(8000)
+    goto(page)
+    seed_state = {
+        "version": 1,
+        "setup": {
+            "completed": True, "step": 4, "ageBand": "18+", "priorities": ["skin"],
+            "budget": "60", "noCost": False, "city": "Wellington", "minutes": 10,
+            "bestTime": "evening", "timezone": "Pacific/Auckland",
+        },
+        "settings": {"units": "metric", "aiConsent": False},
+        "face": {
+            "results": [{
+                "key": "skin", "name": "Existing sample focus",
+                "visible": "Synthetic sample text kept from before this build.",
+                "why": "It proves existing photo results survived.",
+                "action": "Keep the existing record.",
+                "actionShort": "Keep existing record",
+                "pro": "Ask a pharmacist if needed.", "proType": "Pharmacist",
+            }],
+            "samplePhoto": True, "analysedAt": "2026-12-01T00:00:00.000Z", "skippedAt": None,
+        },
+        "plan": {
+            "status": "confirmed",
+            "actions": [{
+                "id": "action-keep", "title": "Keep this action",
+                "why": "Existing plan must survive the debloating build.",
+                "day": "Mon", "status": "active",
+            }],
+            "createdAt": "2026-12-01T00:00:00.000Z", "confirmedAt": "2026-12-01T00:00:00.000Z",
+        },
+        "completions": {"2026-12-14": ["action-keep"]},
+        "checkins": [{"id": "checkin-keep", "date": "2026-12-14", "did": "Existing progress", "felt": "Saved"}],
+        "sampleProfile": False,
+    }
+    seed_hygiene = {"version": 1, "products": [], "daily": [], "weekly": [], "replenish": []}
+    seed_fashion = {"version": 1, "wardrobe": [], "outfits": []}
+    seed_puberty = {
+        "version": 1,
+        "terms": [{"id": "puberty-term-custom", "term": "Custom existing term", "definition": "An existing notebook entry."}],
+        "resources": [],
+        "questions": [],
+    }
+    seed_pharmacology = {
+        "version": 1,
+        "notes": [{"id": "pharm-note-keep", "title": "Existing pharmacology note", "body": "Kept from before this build.", "createdAt": "", "updatedAt": ""}],
+        "terms": [{"id": "pharm-term-keep", "term": "Existing term", "definition": "Kept from before this build."}],
+        "questions": [],
+    }
+    seed_endocrinology = {
+        "version": 1,
+        "terms": [{"id": "endo-term-keep", "term": "Existing endocrine term", "definition": "Kept from before this build."}],
+        "questions": [],
+    }
+    seed_charisma = {
+        "version": 1,
+        "practice": [],
+        "journal": [],
+        "weeks": {"2025-01-06": {"greet": True, "question": False, "pace": False, "posture": False, "reflect": False}},
+    }
+    page.evaluate(
+        "([entries]) => { for (const [key, value] of entries) localStorage.setItem(key, JSON.stringify(value)); }",
+        [[
+            [KEY, seed_state], [HYGIENE_KEY, seed_hygiene], [FASHION_KEY, seed_fashion],
+            [PUBERTY_KEY, seed_puberty], [PHARMACOLOGY_KEY, seed_pharmacology],
+            [ENDOCRINOLOGY_KEY, seed_endocrinology], [CHARISMA_KEY, seed_charisma],
+        ]],
+    )
+    page.reload(wait_until="domcontentloaded")
+    visible(page, "#view-today")
+    assert_text(page, "Keep this action")
+    page.click('.tab[data-view="face"]')
+    visible(page, "#view-face")
+    assert_text(page, "Existing sample focus")
+    page.click('.tab[data-view="plan"]')
+    visible(page, "#view-plan")
+    assert_text(page, "Keep this action")
+    page.click('.tab[data-view="progress"]')
+    visible(page, "#view-progress")
+    assert_text(page, "Existing progress")
+    page.click('.tab[data-view="today"]')
+    visible(page, "#view-today")
+
+    old_keys = (KEY, HYGIENE_KEY, FASHION_KEY, PUBERTY_KEY, PHARMACOLOGY_KEY, ENDOCRINOLOGY_KEY, CHARISMA_KEY)
+    before = {key: page.evaluate("(k) => localStorage.getItem(k)", key) for key in old_keys}
+    open_debloating(page)
+    page.fill("#debloat-journal-date", "2025-03-04")
+    page.fill("#debloat-journal-comfort", "Additive comfort note.")
+    page.fill("#debloat-journal-hydration", "Additive hydration note.")
+    page.click('[data-form="debloat-journal"] button[type="submit"]')
+    wait_text(page, "Additive comfort note.")
+    page.fill("#debloat-routine-date", "2025-03-04")
+    page.wait_for_timeout(180)
+    page.check("#debloat-routine-water")
+    page.wait_for_timeout(200)
+    page.fill("#debloat-week-date", "2025-03-04")
+    page.wait_for_function(
+        "() => document.querySelector('#debloat-week-date').value === '2025-03-03'",
+        timeout=3000,
+    )
+    page.fill("#debloat-week-text", "Additive weekly reflection kept under its own week.")
+    page.click('[data-form="debloat-week"] button[type="submit"]')
+    page.wait_for_timeout(200)
+
+    page.reload(wait_until="domcontentloaded")
+    visible(page, "#view-today")
+    after = {key: page.evaluate("(k) => localStorage.getItem(k)", key) for key in old_keys}
+    for key in old_keys:
+        assert after[key] == before[key], f"{key} must be byte-identical after debloating writes"
+    saved = stored(page)
+    assert saved["plan"]["actions"][0]["title"] == "Keep this action", saved["plan"]
+    assert saved["completions"]["2026-12-14"] == ["action-keep"], saved["completions"]
+    assert saved["checkins"][0]["did"] == "Existing progress", saved["checkins"]
+    assert saved["face"]["results"][0]["name"] == "Existing sample focus", saved["face"]
+    assert_text(page, "1 journal entry · 1 routine day · 1 weekly reflection saved.")
+    debloating = debloat_stored(page)
+    assert len(debloating["journal"]) == 1, debloating
+    assert list(debloating["routine"]) == ["2025-03-04"], debloating["routine"]
+    assert list(debloating["reflections"]) == ["2025-03-03"], debloating["reflections"]
+
+    page.click("#settings-btn")
+    visible(page, "#view-settings")
+    with page.expect_download() as download_info:
+        page.click('[data-action="export-all"]')
+    download = download_info.value
+    tmp = SHOTS / "exported-debloating-all.json"
+    download.save_as(str(tmp))
+    exported = json.loads(tmp.read_text(encoding="utf-8"))
+    assert len(exported["debloating"]["journal"]) == 1, exported.get("debloating")
+    assert exported["debloating"]["journal"][0]["comfort"] == "Additive comfort note.", exported["debloating"]
+    assert exported["debloating"]["routine"]["2025-03-04"]["water"] is True, exported["debloating"]
+    assert exported["debloating"]["reflections"]["2025-03-03"] == "Additive weekly reflection kept under its own week.", exported["debloating"]
+    assert exported["charisma"]["weeks"]["2025-01-06"]["greet"] is True, exported.get("charisma")
+    assert exported["endocrinology"]["terms"][0]["term"] == "Existing endocrine term", exported["endocrinology"]
+    assert exported["state"]["plan"]["actions"][0]["title"] == "Keep this action", exported["state"]["plan"]
+
+    page.click('[data-action="delete-all"]')
+    visible(page, '[data-action="delete-all-confirm"]')
+    page.click('[data-action="delete-all-confirm"]')
+    visible(page, "#view-today")
+    assert_text(page, "Setup unfinished")
+    assert page.evaluate(f"() => localStorage.getItem('{DEBLOAT_KEY}')") is None
+    for key in old_keys:
+        assert page.evaluate("(k) => localStorage.getItem(k)", key) is None, f"{key} must be cleared by delete-all"
+    page.reload(wait_until="domcontentloaded")
+    visible(page, "#view-setup")
+    print("      old state, photo results and other toolkits stayed byte-identical; export and delete-all include debloating")
+
+
 @scenario("Anti-Aging checklist and weekly reflection are editable, dated, persistent and deletable")
 def test_habit_dashboard(page, context, errors):
     goto(page)
@@ -3578,6 +3983,9 @@ def main():
                 test_charisma_toolkit,
                 test_charisma_entry_points,
                 test_charisma_additive_state,
+                test_debloating_toolkit,
+                test_debloating_entry_points,
+                test_debloating_additive_state,
                 test_habit_dashboard,
                 test_today_puberty_entry,
                 test_habit_entry_points,
