@@ -33,6 +33,7 @@ PHARMACOLOGY_KEY = "ascensionPal.pharmacology.v1"
 ENDOCRINOLOGY_KEY = "ascensionPal.endocrinology.v1"
 CHARISMA_KEY = "ascensionPal.charisma.v1"
 DEBLOAT_KEY = "ascensionPal.debloating.v1"
+EVIDENCE_KEY = "ascensionPal.evidence.v1"
 RESULTS = []
 
 
@@ -259,6 +260,17 @@ def debloat_stored(page):
 def open_debloating(page):
     page.click('[data-action="open-debloating"]')
     visible(page, "#debloating-toolkit")
+
+
+def evidence_stored(page):
+    return page.evaluate(
+        f"() => {{ const raw = localStorage.getItem('{EVIDENCE_KEY}'); return raw ? JSON.parse(raw) : null; }}"
+    )
+
+
+def open_evidence(page):
+    page.click('[data-action="open-evidence"]')
+    visible(page, "#evidence-toolkit")
 
 
 def app_today(page):
@@ -3515,6 +3527,465 @@ def test_debloating_additive_state(page, context, errors):
     print("      old state, photo results and other toolkits stayed byte-identical; export and delete-all include debloating")
 
 
+@scenario("Evidence worksheet: claims, sources, checklist and professional questions persist and delete")
+def test_evidence_worksheet(page, context, errors):
+    page.set_default_timeout(8000)
+    goto(page)
+    setup(page)
+    visible(page, "#view-today")
+    assert_text(page, "0 claims · 0 sources · 0 questions saved.")
+    open_evidence(page)
+    assert page.is_visible("#view-plan")
+    assert_text(page, "Claim and evidence worksheet")
+    assert page.locator("#evidence-toolkit script, #evidence-toolkit iframe, #evidence-toolkit img").count() == 0
+    assert page.locator('#evidence-toolkit input[type="number"]').count() == 0, "worksheet must not ask for numeric measurements"
+    assert page.locator(".evidence-claim").count() == 0
+    assert_text(page, "No claims saved yet")
+    assert_text(page, "No questions saved yet")
+    toolkit_text = page.locator("#evidence-toolkit").inner_text().lower()
+    for token in (
+        "appliance", "manipulat", "prescrib", "dosage", "cure", "treatment",
+        "guaranteed", "score out of", "how to use", "apply pressure", "turn the key",
+        "safe or effective",
+    ):
+        assert token not in toolkit_text, f"forbidden instruction or verdict language in worksheet: {token}"
+
+    # Empty claim refused.
+    page.click('[data-form="evidence-claim"] button[type="submit"]')
+    page.wait_for_timeout(180)
+    assert page.locator("#evidence-claim-error").is_visible(), "empty claim must be refused"
+    assert evidence_stored(page) is None, "refused claim must not be stored"
+
+    # Create a claim with two sources and their plain notes.
+    page.fill("#evidence-claim-text", "Mewing reshapes the jaw in adults.")
+    page.fill("#evidence-source-1-name", "Clinic blog")
+    page.fill("#evidence-source-1-note", "Says mewing reshapes the jaw in adults.")
+    page.fill("#evidence-source-2-name", "Physiology textbook chapter")
+    page.fill("#evidence-source-2-note", "Describes adult jaw growth as largely complete.")
+    page.click('[data-form="evidence-claim"] button[type="submit"]')
+    wait_text(page, "Mewing reshapes the jaw in adults.")
+    data = evidence_stored(page)
+    assert len(data["claims"]) == 1, data
+    claim = data["claims"][0]
+    assert claim["text"] == "Mewing reshapes the jaw in adults.", claim
+    assert len(claim["sources"]) == 2, claim
+    assert [source["name"] for source in claim["sources"]] == ["Clinic blog", "Physiology textbook chapter"], claim["sources"]
+    assert claim["sources"][0]["note"] == "Says mewing reshapes the jaw in adults.", claim["sources"]
+    assert claim["sources"][1]["note"] == "Describes adult jaw growth as largely complete.", claim["sources"]
+    assert claim["checklist"] == {
+        "credibility": False, "strength": False, "conflicts": False, "uncertainty": False,
+    }, claim["checklist"]
+    assert claim["updatedAt"] == "", claim
+    assert page.locator(".evidence-claim").count() == 1
+    claim_id = claim["id"]
+    source1_id = claim["sources"][0]["id"]
+    source2_id = claim["sources"][1]["id"]
+
+    # Edit only the first source; the second must stay untouched.
+    claim_card = page.locator(f'.evidence-claim[data-claim-id="{claim_id}"]')
+    source_card = claim_card.locator(f'.evidence-source[data-source-id="{source1_id}"]')
+    source_card.locator("summary", has_text="Edit source").click()
+    source_card.locator('input[name="name"]').fill("Clinic blog (2024 post)")
+    source_card.locator('textarea[name="note"]').fill("Claims mewing reshapes the jaw in adults; gives no citations.")
+    source_card.locator('button[type="submit"]').click()
+    wait_text(page, "Clinic blog (2024 post)")
+    data = evidence_stored(page)
+    claim = data["claims"][0]
+    assert [source["id"] for source in claim["sources"]] == [source1_id, source2_id], claim["sources"]
+    assert claim["sources"][0]["name"] == "Clinic blog (2024 post)", claim["sources"]
+    assert claim["sources"][0]["note"] == "Claims mewing reshapes the jaw in adults; gives no citations.", claim["sources"]
+    assert claim["sources"][1]["name"] == "Physiology textbook chapter", "second source must stay independent"
+    assert claim["sources"][1]["note"] == "Describes adult jaw growth as largely complete.", "second source note must stay untouched"
+    assert claim["updatedAt"], "editing a source must stamp claim updatedAt"
+
+    # Evidence-quality checklist: each question toggles independently.
+    claim_card = page.locator(f'.evidence-claim[data-claim-id="{claim_id}"]')
+    claim_card.locator('[data-evidence-check][data-key="credibility"]').check()
+    page.wait_for_timeout(150)
+    checklist = evidence_stored(page)["claims"][0]["checklist"]
+    assert checklist == {
+        "credibility": True, "strength": False, "conflicts": False, "uncertainty": False,
+    }, checklist
+    claim_card.locator('[data-evidence-check][data-key="strength"]').check()
+    page.wait_for_timeout(150)
+    checklist = evidence_stored(page)["claims"][0]["checklist"]
+    assert checklist == {
+        "credibility": True, "strength": True, "conflicts": False, "uncertainty": False,
+    }, checklist
+    claim_card.locator('[data-evidence-check][data-key="strength"]').uncheck()
+    page.wait_for_timeout(150)
+    checklist = evidence_stored(page)["claims"][0]["checklist"]
+    assert checklist == {
+        "credibility": True, "strength": False, "conflicts": False, "uncertainty": False,
+    }, checklist
+    assert "1 of 4 considered" in claim_card.inner_text(), claim_card.inner_text()
+
+    # Add a third source and delete it; two original sources then stay protected.
+    claim_card = page.locator(f'.evidence-claim[data-claim-id="{claim_id}"]')
+    claim_card.locator("summary", has_text="Add another source").click()
+    add_form = claim_card.locator('[data-form="evidence-source-add"]')
+    add_form.locator('input[name="name"]').fill("News summary")
+    add_form.locator('textarea[name="note"]').fill("Summarises the clinic post without adding evidence.")
+    add_form.locator('button[type="submit"]').click()
+    wait_text(page, "News summary")
+    sources = evidence_stored(page)["claims"][0]["sources"]
+    assert len(sources) == 3, sources
+    third_id = sources[2]["id"]
+    page.click(f'[data-action="evidence-source-remove"][data-id="{third_id}"]')
+    page.wait_for_timeout(180)
+    sources = evidence_stored(page)["claims"][0]["sources"]
+    assert [source["id"] for source in sources] == [source1_id, source2_id], sources
+    page.click(f'[data-action="evidence-source-remove"][data-id="{source1_id}"]')
+    page.wait_for_timeout(180)
+    assert len(evidence_stored(page)["claims"][0]["sources"]) == 2, "deleting below two sources must be refused"
+
+    # Second claim: edit its claim text and check checklist isolation between claims.
+    page.fill("#evidence-claim-text", "Palate expanders widen the palate in adults.")
+    page.fill("#evidence-source-1-name", "Orthodontist pamphlet")
+    page.fill("#evidence-source-1-note", "Says expanders widen the palate in growing children.")
+    page.fill("#evidence-source-2-name", "Study abstract")
+    page.fill("#evidence-source-2-note", "Reports changes in growing children, not adults.")
+    page.click('[data-form="evidence-claim"] button[type="submit"]')
+    wait_text(page, "Palate expanders widen the palate in adults.")
+    claims = evidence_stored(page)["claims"]
+    assert len(claims) == 2, claims
+    claim2_id = claims[1]["id"]
+    claim2_card = page.locator(f'.evidence-claim[data-claim-id="{claim2_id}"]')
+    claim2_card.locator("summary", has_text="Edit claim").click()
+    claim2_card.locator('textarea[name="text"]').fill("Palate expanders widen the palate in adults only in some cases.")
+    claim2_card.locator('[data-form="evidence-claim-edit"] button[type="submit"]').click()
+    wait_text(page, "Palate expanders widen the palate in adults only in some cases.")
+    claims = evidence_stored(page)["claims"]
+    assert claims[1]["text"] == "Palate expanders widen the palate in adults only in some cases.", claims[1]
+    assert len(claims[1]["sources"]) == 2, claims[1]
+    claim2_card = page.locator(f'.evidence-claim[data-claim-id="{claim2_id}"]')
+    claim2_card.locator('[data-evidence-check][data-key="uncertainty"]').check()
+    page.wait_for_timeout(150)
+    claims = evidence_stored(page)["claims"]
+    assert claims[0]["checklist"] == {
+        "credibility": True, "strength": False, "conflicts": False, "uncertainty": False,
+    }, "first claim checklist must not change"
+    assert claims[1]["checklist"] == {
+        "credibility": False, "strength": False, "conflicts": False, "uncertainty": True,
+    }, claims[1]["checklist"]
+
+    # Questions for a qualified professional: create, edit, status and delete.
+    page.click('[data-form="evidence-question"] button[type="submit"]')
+    page.wait_for_timeout(180)
+    assert page.locator("#evidence-question-error").is_visible(), "empty question must be refused"
+    assert evidence_stored(page)["questions"] == []
+    page.fill("#evidence-question-text", "What evidence would show whether this claim applies to adults?")
+    page.select_option("#evidence-question-professional", "dentist")
+    page.fill("#evidence-question-note", "General question about study design.")
+    page.click('[data-form="evidence-question"] button[type="submit"]')
+    wait_text(page, "What evidence would show whether this claim applies to adults?")
+    questions = evidence_stored(page)["questions"]
+    assert len(questions) == 1, questions
+    question = questions[0]
+    assert question["professional"] == "dentist", question
+    assert question["status"] == "open", question
+    assert question["note"] == "General question about study design.", question
+    q_card = page.locator(f'.evidence-question[data-question-id="{question["id"]}"]')
+    q_card.locator("summary", has_text="Edit question").click()
+    q_card.locator('textarea[name="text"]').fill("What study design would show whether this claim applies to adults?")
+    q_card.locator('select[name="professional"]').select_option("specialist")
+    q_card.locator('textarea[name="note"]').fill("General question about how to weigh study designs.")
+    q_card.locator('button[type="submit"]').click()
+    wait_text(page, "What study design would show whether this claim applies to adults?")
+    edited_question = evidence_stored(page)["questions"][0]
+    assert edited_question["text"] == "What study design would show whether this claim applies to adults?", edited_question
+    assert edited_question["professional"] == "specialist", edited_question
+    assert edited_question["note"] == "General question about how to weigh study designs.", edited_question
+    page.select_option(f'[data-evidence-question-status][data-id="{question["id"]}"]', "asked")
+    page.wait_for_timeout(180)
+    assert evidence_stored(page)["questions"][0]["status"] == "asked"
+    page.fill("#evidence-question-text", "How do I weigh two sources that disagree?")
+    page.select_option("#evidence-question-professional", "gp")
+    page.click('[data-form="evidence-question"] button[type="submit"]')
+    wait_text(page, "How do I weigh two sources that disagree?")
+    questions = evidence_stored(page)["questions"]
+    assert len(questions) == 2, questions
+    second_q_id = questions[1]["id"]
+    page.click(f'[data-action="evidence-question-remove"][data-id="{second_q_id}"]')
+    page.wait_for_timeout(180)
+    questions = evidence_stored(page)["questions"]
+    assert len(questions) == 1 and questions[0]["id"] == question["id"], questions
+
+    # Instruction, dose or verdict wording is refused in claims, sources and questions.
+    page.fill("#evidence-claim-text", "How to use a palate expander at home: turn the key twice a day.")
+    page.fill("#evidence-source-1-name", "Forum post")
+    page.fill("#evidence-source-1-note", "Gives step-by-step instructions.")
+    page.fill("#evidence-source-2-name", "Video")
+    page.fill("#evidence-source-2-note", "Shows the appliance in use.")
+    page.click('[data-form="evidence-claim"] button[type="submit"]')
+    page.wait_for_timeout(180)
+    assert page.locator("#evidence-claim-error").is_visible(), "instruction wording must be refused"
+    assert len(evidence_stored(page)["claims"]) == 2, "refused claim must not be stored"
+    page.fill("#evidence-question-text", "What dose should I take?")
+    page.click('[data-form="evidence-question"] button[type="submit"]')
+    page.wait_for_timeout(180)
+    assert page.locator("#evidence-question-error").is_visible(), "dose wording must be refused"
+    assert len(evidence_stored(page)["questions"]) == 1, "refused question must not be stored"
+
+    # Reload: claims, independently edited sources, checklists and question survive.
+    page.reload(wait_until="domcontentloaded")
+    visible(page, "#view-today")
+    assert_text(page, "2 claims · 4 sources · 1 question saved.")
+    open_evidence(page)
+    assert_text(page, "Clinic blog (2024 post)")
+    assert_text(page, "Claims mewing reshapes the jaw in adults; gives no citations.")
+    assert_text(page, "Palate expanders widen the palate in adults only in some cases.")
+    assert_text(page, "What study design would show whether this claim applies to adults?")
+    claim_card = page.locator(f'.evidence-claim[data-claim-id="{claim_id}"]')
+    assert claim_card.locator('[data-evidence-check][data-key="credibility"]').is_checked()
+    assert claim_card.locator('[data-evidence-check][data-key="strength"]').is_checked() is False
+    assert claim_card.locator('[data-evidence-check][data-key="conflicts"]').is_checked() is False
+    assert claim_card.locator('[data-evidence-check][data-key="uncertainty"]').is_checked() is False
+    claim2_card = page.locator(f'.evidence-claim[data-claim-id="{claim2_id}"]')
+    assert claim2_card.locator('[data-evidence-check][data-key="uncertainty"]').is_checked()
+    assert claim2_card.locator('[data-evidence-check][data-key="credibility"]').is_checked() is False
+    assert page.locator(f'[data-evidence-question-status][data-id="{question["id"]}"]').input_value() == "asked"
+    assert page.locator(".evidence-question").count() == 1
+    assert_no_overflow(page, "evidence worksheet at 390")
+    shot_scrolled(page, "42-evidence-worksheet-390.png", "#evidence-toolkit")
+
+    # Delete one claim and the question; the second claim and its sources remain.
+    page.click(f'[data-action="evidence-claim-remove"][data-id="{claim_id}"]')
+    page.wait_for_timeout(180)
+    claims = evidence_stored(page)["claims"]
+    assert len(claims) == 1 and claims[0]["id"] == claim2_id, claims
+    page.click(f'[data-action="evidence-question-remove"][data-id="{question["id"]}"]')
+    page.wait_for_timeout(180)
+    assert evidence_stored(page)["questions"] == []
+    page.reload(wait_until="domcontentloaded")
+    visible(page, "#view-today")
+    assert_text(page, "1 claim · 2 sources · 0 questions saved.")
+    open_evidence(page)
+    assert page.locator(".evidence-claim").count() == 1
+    assert_text(page, "No questions saved yet")
+    assert "Clinic blog (2024 post)" not in page.locator("#evidence-board").inner_text()
+    print("      claim/source/question create, independent edit, checklist isolation, delete and reload all survived")
+
+
+@scenario("Evidence worksheet opens from Today and from a cold #evidence link")
+def test_evidence_entry_points(page, context, errors):
+    page.set_default_timeout(8000)
+    goto(page)
+    setup(page)
+    visible(page, "#view-today")
+    assert_text(page, "0 claims · 0 sources · 0 questions saved.")
+    assert page.locator("#today-evidence-card").is_visible()
+    open_evidence(page)
+    assert page.is_visible("#view-plan")
+    assert page.locator("#evidence-claim-text").is_visible()
+    assert page.locator('.tab[data-view="plan"]').get_attribute("aria-current") == "page"
+    page.wait_for_function(
+        """() => {
+            const r = document.getElementById('evidence-toolkit').getBoundingClientRect();
+            return r.bottom > 0 && r.top < window.innerHeight;
+        }""",
+        timeout=4000,
+    )
+    placement = page.evaluate(
+        """() => {
+            const section = document.getElementById('evidence-toolkit');
+            const r = section.getBoundingClientRect();
+            const heading = section.querySelector('h2').getBoundingClientRect();
+            return {
+                top: Math.round(r.top), height: window.innerHeight, scrollY: Math.round(window.scrollY),
+                headingTop: Math.round(heading.top), headingBottom: Math.round(heading.bottom),
+            };
+        }"""
+    )
+    assert -1 <= placement["top"] < placement["height"], placement
+    assert -1 <= placement["headingTop"] and placement["headingBottom"] <= placement["height"], placement
+    assert placement["scrollY"] > 0, f"evidence toolkit did not scroll into view: {placement}"
+    assert_no_overflow(page, "evidence entry at 390")
+
+    page.goto(BASE + "#evidence", wait_until="domcontentloaded")
+    visible(page, "#evidence-toolkit")
+    assert page.is_visible("#view-plan")
+    assert page.locator(".evidence-claim").count() == 0
+    page.reload(wait_until="domcontentloaded")
+    visible(page, "#evidence-toolkit")
+    assert page.is_visible("#view-plan")
+    shot_scrolled(page, "43-evidence-entry-390.png", "#evidence-toolkit")
+
+    # A cold entry without setup must not bypass setup. The labelled sample
+    # profile completes setup and then honours the pending #evidence link.
+    page.evaluate("() => localStorage.clear()")
+    page.reload(wait_until="domcontentloaded")
+    visible(page, "#view-setup")
+    assert page.locator("#evidence-toolkit").count() == 0, "deep link must not bypass setup"
+    page.click("#setup-load-sample")
+    visible(page, "#evidence-toolkit")
+    assert page.is_visible("#view-plan")
+    assert stored(page)["sampleProfile"] is True
+    assert page.locator(".evidence-claim").count() == 0, "sample profile must not invent claims"
+    assert page.locator(".evidence-question").count() == 0, "sample profile must not invent questions"
+    assert evidence_stored(page) is None, "sample profile must leave the evidence key empty"
+    print("      Today button, cold/reload #evidence and setup-respecting sample entry all opened the worksheet")
+
+
+@scenario("Evidence build is additive: existing goals, photos, progress and toolkits survive")
+def test_evidence_additive_state(page, context, errors):
+    page.set_default_timeout(8000)
+    goto(page)
+    seed_state = {
+        "version": 1,
+        "setup": {
+            "completed": True, "step": 4, "ageBand": "18+", "priorities": ["skin"],
+            "budget": "60", "noCost": False, "city": "Wellington", "minutes": 10,
+            "bestTime": "evening", "timezone": "Pacific/Auckland",
+        },
+        "settings": {"units": "metric", "aiConsent": False},
+        "face": {
+            "results": [{
+                "key": "skin", "name": "Existing sample focus",
+                "visible": "Synthetic sample text kept from before this build.",
+                "why": "It proves existing photo results survived.",
+                "action": "Keep the existing record.",
+                "actionShort": "Keep existing record",
+                "pro": "Ask a pharmacist if needed.", "proType": "Pharmacist",
+            }],
+            "samplePhoto": True, "analysedAt": "2026-12-01T00:00:00.000Z", "skippedAt": None,
+        },
+        "plan": {
+            "status": "confirmed",
+            "actions": [{
+                "id": "action-keep", "title": "Keep this action",
+                "why": "Existing plan must survive the evidence build.",
+                "day": "Mon", "status": "active",
+            }],
+            "createdAt": "2026-12-01T00:00:00.000Z", "confirmedAt": "2026-12-01T00:00:00.000Z",
+        },
+        "completions": {"2026-12-14": ["action-keep"]},
+        "checkins": [{"id": "checkin-keep", "date": "2026-12-14", "did": "Existing progress", "felt": "Saved"}],
+        "sampleProfile": False,
+    }
+    seed_hygiene = {"version": 1, "products": [], "daily": [], "weekly": [], "replenish": []}
+    seed_fashion = {"version": 1, "wardrobe": [], "outfits": []}
+    seed_puberty = {
+        "version": 1,
+        "terms": [{"id": "puberty-term-custom", "term": "Custom existing term", "definition": "An existing notebook entry."}],
+        "resources": [],
+        "questions": [],
+    }
+    seed_pharmacology = {
+        "version": 1,
+        "notes": [{"id": "pharm-note-keep", "title": "Existing pharmacology note", "body": "Kept from before this build.", "createdAt": "", "updatedAt": ""}],
+        "terms": [{"id": "pharm-term-keep", "term": "Existing term", "definition": "Kept from before this build."}],
+        "questions": [],
+    }
+    seed_endocrinology = {
+        "version": 1,
+        "terms": [{"id": "endo-term-keep", "term": "Existing endocrine term", "definition": "Kept from before this build."}],
+        "questions": [],
+    }
+    seed_charisma = {
+        "version": 1,
+        "practice": [],
+        "journal": [],
+        "weeks": {"2025-01-06": {"greet": True, "question": False, "pace": False, "posture": False, "reflect": False}},
+    }
+    seed_debloat = {
+        "version": 1,
+        "journal": [{
+            "id": "debloat-journal-keep", "date": "2025-03-04",
+            "comfort": "Existing comfort note.", "hydration": "Existing hydration note.",
+            "createdAt": "", "updatedAt": "",
+        }],
+        "routine": {"2025-03-04": {"stretch": True, "meals": False, "water": True, "move": False, "pause": False, "winddown": False}},
+        "reflections": {"2025-03-03": "Existing weekly reflection."},
+    }
+    page.evaluate(
+        "([entries]) => { for (const [key, value] of entries) localStorage.setItem(key, JSON.stringify(value)); }",
+        [[
+            [KEY, seed_state], [HYGIENE_KEY, seed_hygiene], [FASHION_KEY, seed_fashion],
+            [PUBERTY_KEY, seed_puberty], [PHARMACOLOGY_KEY, seed_pharmacology],
+            [ENDOCRINOLOGY_KEY, seed_endocrinology], [CHARISMA_KEY, seed_charisma],
+            [DEBLOAT_KEY, seed_debloat],
+        ]],
+    )
+    page.reload(wait_until="domcontentloaded")
+    visible(page, "#view-today")
+    assert_text(page, "Keep this action")
+    page.click('.tab[data-view="face"]')
+    visible(page, "#view-face")
+    assert_text(page, "Existing sample focus")
+    page.click('.tab[data-view="plan"]')
+    visible(page, "#view-plan")
+    assert_text(page, "Keep this action")
+    page.click('.tab[data-view="progress"]')
+    visible(page, "#view-progress")
+    assert_text(page, "Existing progress")
+    page.click('.tab[data-view="today"]')
+    visible(page, "#view-today")
+
+    old_keys = (KEY, HYGIENE_KEY, FASHION_KEY, PUBERTY_KEY, PHARMACOLOGY_KEY, ENDOCRINOLOGY_KEY, CHARISMA_KEY, DEBLOAT_KEY)
+    before = {key: page.evaluate("(k) => localStorage.getItem(k)", key) for key in old_keys}
+    open_evidence(page)
+    page.fill("#evidence-claim-text", "Additive claim kept with its sources.")
+    page.fill("#evidence-source-1-name", "First source")
+    page.fill("#evidence-source-1-note", "First source note.")
+    page.fill("#evidence-source-2-name", "Second source")
+    page.fill("#evidence-source-2-note", "Second source note.")
+    page.click('[data-form="evidence-claim"] button[type="submit"]')
+    wait_text(page, "Additive claim kept with its sources.")
+    claim_id = evidence_stored(page)["claims"][0]["id"]
+    page.check(f'[data-evidence-check][data-id="{claim_id}"][data-key="conflicts"]')
+    page.wait_for_timeout(200)
+    page.fill("#evidence-question-text", "What should I ask a professional about this claim?")
+    page.click('[data-form="evidence-question"] button[type="submit"]')
+    wait_text(page, "What should I ask a professional about this claim?")
+
+    page.reload(wait_until="domcontentloaded")
+    visible(page, "#view-today")
+    after = {key: page.evaluate("(k) => localStorage.getItem(k)", key) for key in old_keys}
+    for key in old_keys:
+        assert after[key] == before[key], f"{key} must be byte-identical after evidence writes"
+    saved = stored(page)
+    assert saved["plan"]["actions"][0]["title"] == "Keep this action", saved["plan"]
+    assert saved["completions"]["2026-12-14"] == ["action-keep"], saved["completions"]
+    assert saved["checkins"][0]["did"] == "Existing progress", saved["checkins"]
+    assert saved["face"]["results"][0]["name"] == "Existing sample focus", saved["face"]
+    assert_text(page, "1 claim · 2 sources · 1 question saved.")
+    evidence_data = evidence_stored(page)
+    assert len(evidence_data["claims"]) == 1, evidence_data
+    assert evidence_data["claims"][0]["text"] == "Additive claim kept with its sources.", evidence_data
+    assert [source["name"] for source in evidence_data["claims"][0]["sources"]] == ["First source", "Second source"], evidence_data
+    assert evidence_data["claims"][0]["checklist"]["conflicts"] is True, evidence_data
+    assert evidence_data["questions"][0]["text"] == "What should I ask a professional about this claim?", evidence_data
+
+    page.click("#settings-btn")
+    visible(page, "#view-settings")
+    with page.expect_download() as download_info:
+        page.click('[data-action="export-all"]')
+    download = download_info.value
+    tmp = SHOTS / "exported-evidence-all.json"
+    download.save_as(str(tmp))
+    exported = json.loads(tmp.read_text(encoding="utf-8"))
+    assert len(exported["evidence"]["claims"]) == 1, exported.get("evidence")
+    assert exported["evidence"]["claims"][0]["text"] == "Additive claim kept with its sources.", exported["evidence"]
+    assert exported["evidence"]["claims"][0]["checklist"]["conflicts"] is True, exported["evidence"]
+    assert exported["evidence"]["claims"][0]["sources"][0]["name"] == "First source", exported["evidence"]
+    assert exported["evidence"]["questions"][0]["text"] == "What should I ask a professional about this claim?", exported["evidence"]
+    assert exported["debloating"]["journal"][0]["comfort"] == "Existing comfort note.", exported.get("debloating")
+    assert exported["state"]["plan"]["actions"][0]["title"] == "Keep this action", exported["state"]["plan"]
+
+    page.click('[data-action="delete-all"]')
+    visible(page, '[data-action="delete-all-confirm"]')
+    page.click('[data-action="delete-all-confirm"]')
+    visible(page, "#view-today")
+    assert_text(page, "Setup unfinished")
+    assert page.evaluate(f"() => localStorage.getItem('{EVIDENCE_KEY}')") is None
+    for key in old_keys:
+        assert page.evaluate("(k) => localStorage.getItem(k)", key) is None, f"{key} must be cleared by delete-all"
+    page.reload(wait_until="domcontentloaded")
+    visible(page, "#view-setup")
+    print("      old state, photo results and other toolkits stayed byte-identical; export and delete-all include evidence")
+
+
 @scenario("Anti-Aging checklist and weekly reflection are editable, dated, persistent and deletable")
 def test_habit_dashboard(page, context, errors):
     goto(page)
@@ -3986,6 +4457,9 @@ def main():
                 test_debloating_toolkit,
                 test_debloating_entry_points,
                 test_debloating_additive_state,
+                test_evidence_worksheet,
+                test_evidence_entry_points,
+                test_evidence_additive_state,
                 test_habit_dashboard,
                 test_today_puberty_entry,
                 test_habit_entry_points,

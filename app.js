@@ -11,6 +11,7 @@
   const ENDOCRINOLOGY_KEY = 'ascensionPal.endocrinology.v1';
   const CHARISMA_KEY = 'ascensionPal.charisma.v1';
   const DEBLOAT_KEY = 'ascensionPal.debloating.v1';
+  const EVIDENCE_KEY = 'ascensionPal.evidence.v1';
   const DEMO_NOTE = 'Demo only. Sample data, browser-local, no accounts or model connected.';
   const CLOUD_CONFIGURED = (() => {
     const cfg = window.ASCENSION_SUPABASE || {};
@@ -408,6 +409,48 @@
     { key: 'winddown', label: 'Unhurried wind-down before bed' },
   ];
 
+  // Class 14 claim and evidence worksheet. A private claim-and-source board
+  // with at least two independently editable sources per claim, four
+  // independent evidence-quality questions and a list of questions for a
+  // qualified professional. Notes only: no verdicts, scores, instructions,
+  // treatment advice or external calls.
+  const EVIDENCE_CLAIM_MAX = 240;
+  const EVIDENCE_SOURCE_NAME_MAX = 100;
+  const EVIDENCE_SOURCE_NOTE_MAX = 400;
+  const EVIDENCE_QUESTION_MAX = 240;
+  const EVIDENCE_QUESTION_NOTE_MAX = 300;
+  const EVIDENCE_CHECKLIST = [
+    { key: 'credibility', label: 'Source credibility', question: 'Who wrote or funded each source, and what expertise or interest do they have?' },
+    { key: 'strength', label: 'Strength of evidence', question: 'What kind of evidence is offered — a study, a summary, an anecdote or an opinion — and how directly does it address the claim?' },
+    { key: 'conflicts', label: 'Conflicts and limitations', question: 'Do the sources disagree, leave out limitations, or have a financial or other interest in the outcome?' },
+    { key: 'uncertainty', label: 'Uncertainty', question: 'What remains unknown or uncertain, and what evidence would help settle it?' },
+  ];
+  const EVIDENCE_PROFESSIONALS = [
+    { value: 'gp', label: 'GP or doctor' },
+    { value: 'dentist', label: 'Dentist or orthodontist' },
+    { value: 'physio', label: 'Physiotherapist' },
+    { value: 'specialist', label: 'Specialist clinician' },
+    { value: 'pharmacist', label: 'Pharmacist' },
+  ];
+  const EVIDENCE_QUESTION_STATUSES = [
+    { value: 'open', label: 'Open' },
+    { value: 'asked', label: 'Asked' },
+    { value: 'answered', label: 'Answered' },
+  ];
+  const EVIDENCE_SCOPE_MESSAGE = 'This worksheet records neutral claim notes only. Remove instructions, doses or health advice.';
+  const EVIDENCE_SCOPE_PATTERNS = [
+    /\bhow\s+to\s+(?:use|apply|wear|fit|insert|turn|adjust|do|push|pull|press|stretch|massage|manipulate)\b/i,
+    /\b(?:use|apply|wear|insert|turn|adjust)\s+(?:the\s+|a\s+|an\s+|your\s+)?(?:palate\s+expander|expander|appliance|device|brace|splint|aligner)\b/i,
+    /\b(?:turn|adjust)\s+the\s+key\b/i,
+    /\b(?:push|press|pull|stretch|massage|manipulate)\s+(?:on\s+)?(?:your|the)\s+(?:palate|jaw|face|skull|maxilla|mandible|teeth|nose)\b/i,
+    /\b(?:prescrib(?:e|ed|ing)|prescription|dosage|dose)\b/i,
+    /\b\d+(?:\.\d+)?\s*(?:mg|mcg|µg|μg|g|ml|l|iu|units?)\b/i,
+    /\b(?:treatment|health)\s+(?:plan|recommendation|recommendations|protocol)\b/i,
+    /\b(?:you|i)\s+should\s+(?:take|use|apply|wear|do|try|stop|start|increase|decrease)\b/i,
+    /\b(?:cure[sd]?|reverse[sd]?|fix(?:es|ed)?)\s+(?:your\s+)?(?:recessed|small|weak|jaw|chin|face|palate|bone)s?\b/i,
+    /\b(?:medical|health|attractiveness)\s+(?:score|scores|rating)\b/i,
+  ];
+
   const PRIORITY_ACTIONS = {
     skin: { title: 'Gentle evening cleanse', why: 'A small skin routine is easier to repeat than a long one.' },
     hair: { title: 'Wash and condition twice a week', why: 'A simple wash routine keeps hair looking deliberate.' },
@@ -496,6 +539,7 @@
   let endocrinology = loadEndocrinology();
   let charisma = loadCharisma();
   let debloating = loadDebloating();
+  let evidence = loadEvidence();
   let endoFlashIndex = 0;
   let endoFlashRevealed = false;
   let endoTermQuery = '';
@@ -692,6 +736,16 @@
     }
   }
 
+  function saveEvidence() {
+    if (!storageOk) return;
+    try { localStorage.setItem(EVIDENCE_KEY, JSON.stringify(evidence)); }
+    catch (e) {
+      storageOk = false;
+      const warning = $('#storage-warning');
+      if (warning) warning.hidden = false;
+    }
+  }
+
   function esc(value) {
     return String(value == null ? '' : value)
       .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
@@ -875,6 +929,9 @@
     } else if (target === 'debloating' || target === 'debloat' || target === 'wellbeing') {
       if (!state.setup.completed) return;
       focusToolkitSection('debloating-toolkit');
+    } else if (target === 'evidence' || target === 'claims' || target === 'claim-evidence') {
+      if (!state.setup.completed) return;
+      focusToolkitSection('evidence-toolkit');
     }
   }
 
@@ -1128,6 +1185,13 @@
         <h2>Wellbeing journal</h2>
         <p class="lede">${debloatStatusLine()}</p>
         <button class="btn btn-primary btn-block" data-action="open-debloating" data-focus-key="today-debloating" style="margin-top:16px">Open wellbeing journal</button>
+      </section>`);
+
+      parts.push(`<section class="card" id="today-evidence-card">
+        <p class="meta">Claims &amp; evidence</p>
+        <h2>Evidence worksheet</h2>
+        <p class="lede">${evidenceStatusLine()}</p>
+        <button class="btn btn-primary btn-block" data-action="open-evidence" data-focus-key="today-evidence" style="margin-top:16px">Open evidence worksheet</button>
       </section>`);
 
       parts.push(`<section class="card">
@@ -1516,7 +1580,7 @@
       parts.push(skincareToolkitHTML());
       parts.push(hygieneToolkitHTML());
       parts.push(fashionToolkitHTML());
-      parts.push(pubertyToolkitHTML(), pharmacologyToolkitHTML(), endocrinologyToolkitHTML(), habitDashboardHTML(), charismaToolkitHTML(), debloatingToolkitHTML());
+      parts.push(pubertyToolkitHTML(), pharmacologyToolkitHTML(), endocrinologyToolkitHTML(), habitDashboardHTML(), charismaToolkitHTML(), debloatingToolkitHTML(), evidenceToolkitHTML());
       host.innerHTML = parts.join('') + '</div>';
       return;
     }
@@ -1567,7 +1631,7 @@
     parts.push(skincareToolkitHTML());
     parts.push(hygieneToolkitHTML());
     parts.push(fashionToolkitHTML());
-    parts.push(pubertyToolkitHTML(), pharmacologyToolkitHTML(), endocrinologyToolkitHTML(), habitDashboardHTML(), charismaToolkitHTML(), debloatingToolkitHTML());
+    parts.push(pubertyToolkitHTML(), pharmacologyToolkitHTML(), endocrinologyToolkitHTML(), habitDashboardHTML(), charismaToolkitHTML(), debloatingToolkitHTML(), evidenceToolkitHTML());
     host.innerHTML = parts.join('') + '</div>';
   }
 
@@ -5606,6 +5670,543 @@
     toast('Weekly reflection deleted.');
   }
 
+  /* ---------- Claim and evidence worksheet toolkit ---------- */
+
+  function clampEvidenceText(value, max) {
+    return String(value == null ? '' : value).slice(0, max);
+  }
+
+  function evidenceScopeIssue(text) {
+    const value = String(text == null ? '' : text);
+    return EVIDENCE_SCOPE_PATTERNS.some((pattern) => pattern.test(value));
+  }
+
+  function defaultEvidence() {
+    return { version: 1, claims: [], questions: [] };
+  }
+
+  function defaultEvidenceChecklist() {
+    const checklist = {};
+    for (const item of EVIDENCE_CHECKLIST) checklist[item.key] = false;
+    return checklist;
+  }
+
+  function normalizeEvidenceSources(raw) {
+    if (!Array.isArray(raw)) return [];
+    return raw.filter((entry) => entry && typeof entry === 'object')
+      .map((entry, index) => ({
+        id: String(entry.id || `evidence-source-${index}`),
+        name: clampEvidenceText(entry.name, EVIDENCE_SOURCE_NAME_MAX).trim(),
+        note: clampEvidenceText(entry.note, EVIDENCE_SOURCE_NOTE_MAX).trim(),
+      }))
+      .filter((entry) => entry.name && entry.note && !evidenceScopeIssue(`${entry.name} ${entry.note}`));
+  }
+
+  function normalizeEvidenceClaims(raw) {
+    if (!Array.isArray(raw)) return [];
+    return raw.filter((entry) => entry && typeof entry === 'object')
+      .map((entry, index) => {
+        const checklist = defaultEvidenceChecklist();
+        const rawChecklist = entry.checklist && typeof entry.checklist === 'object' ? entry.checklist : {};
+        for (const item of EVIDENCE_CHECKLIST) checklist[item.key] = rawChecklist[item.key] === true;
+        return {
+          id: String(entry.id || `evidence-claim-${index}`),
+          text: clampEvidenceText(entry.text, EVIDENCE_CLAIM_MAX).trim(),
+          sources: normalizeEvidenceSources(entry.sources),
+          checklist,
+          createdAt: typeof entry.createdAt === 'string' ? entry.createdAt : '',
+          updatedAt: typeof entry.updatedAt === 'string' ? entry.updatedAt : '',
+        };
+      })
+      .filter((entry) => entry.text && entry.sources.length >= 2 && !evidenceScopeIssue(entry.text));
+  }
+
+  function normalizeEvidenceQuestions(raw) {
+    if (!Array.isArray(raw)) return [];
+    return raw.filter((entry) => entry && typeof entry === 'object')
+      .map((entry, index) => ({
+        id: String(entry.id || `evidence-question-${index}`),
+        text: clampEvidenceText(entry.text, EVIDENCE_QUESTION_MAX).trim(),
+        professional: EVIDENCE_PROFESSIONALS.some((person) => person.value === entry.professional) ? entry.professional : 'gp',
+        note: clampEvidenceText(entry.note, EVIDENCE_QUESTION_NOTE_MAX).trim(),
+        status: EVIDENCE_QUESTION_STATUSES.some((status) => status.value === entry.status) ? entry.status : 'open',
+        createdAt: typeof entry.createdAt === 'string' ? entry.createdAt : '',
+      }))
+      .filter((entry) => entry.text && !evidenceScopeIssue(`${entry.text} ${entry.note}`));
+  }
+
+  function loadEvidence() {
+    const base = defaultEvidence();
+    if (!storageOk) return base;
+    try {
+      const raw = localStorage.getItem(EVIDENCE_KEY);
+      if (!raw) return base;
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object') return base;
+      return {
+        version: 1,
+        claims: normalizeEvidenceClaims(parsed.claims),
+        questions: normalizeEvidenceQuestions(parsed.questions),
+      };
+    } catch (e) { return base; }
+  }
+
+  function evidenceProfessionalLabel(value) {
+    return (EVIDENCE_PROFESSIONALS.find((person) => person.value === value) || {}).label || 'GP or doctor';
+  }
+
+  function evidenceStatusLabel(value) {
+    return (EVIDENCE_QUESTION_STATUSES.find((status) => status.value === value) || {}).label || 'Open';
+  }
+
+  function evidenceStatusLine() {
+    const claims = evidence.claims.length;
+    const sources = evidence.claims.reduce((sum, claim) => sum + claim.sources.length, 0);
+    const questions = evidence.questions.length;
+    return `${claims} claim${claims === 1 ? '' : 's'} · ${sources} source${sources === 1 ? '' : 's'} · ${questions} question${questions === 1 ? '' : 's'} saved.`;
+  }
+
+  function evidenceCheckedCount(claim) {
+    return EVIDENCE_CHECKLIST.filter((item) => claim.checklist[item.key]).length;
+  }
+
+  function evidenceSourceHTML(source) {
+    return `<article class="item evidence-source" data-source-id="${esc(source.id)}">
+      <div class="item-body">
+        <p class="item-text"><strong>${esc(source.name)}</strong></p>
+        <p class="item-text">${esc(source.note)}</p>
+        <details class="skincare-product-edit">
+          <summary>Edit source</summary>
+          <form data-form="evidence-source-edit" data-id="${esc(source.id)}" novalidate style="margin-top:12px">
+            <label class="field" style="margin-top:0">
+              <span class="field-label">Source name</span>
+              <input id="evidence-edit-source-name-${esc(source.id)}" name="name" type="text" maxlength="${EVIDENCE_SOURCE_NAME_MAX}" value="${esc(source.name)}" autocomplete="off">
+            </label>
+            <label class="field">
+              <span class="field-label">Plain notes</span>
+              <textarea id="evidence-edit-source-note-${esc(source.id)}" name="note" maxlength="${EVIDENCE_SOURCE_NOTE_MAX}">${esc(source.note)}</textarea>
+            </label>
+            <p class="field-error" data-evidence-source-edit-error hidden>Add a source name and plain note before saving.</p>
+            <button class="btn btn-secondary btn-sm" type="submit" data-focus-key="evidence-source-save-${esc(source.id)}" style="margin-top:12px">Save source</button>
+          </form>
+        </details>
+      </div>
+      <button class="btn btn-text" type="button" data-action="evidence-source-remove" data-id="${esc(source.id)}" data-focus-key="evidence-source-${esc(source.id)}" aria-label="Delete source ${esc(source.name)}">Delete</button>
+    </article>`;
+  }
+
+  function evidenceClaimCardHTML(claim) {
+    const checked = evidenceCheckedCount(claim);
+    const sourceCount = claim.sources.length;
+    return `<article class="card-soft evidence-claim" data-claim-id="${esc(claim.id)}">
+      <div class="section-head">
+        <p class="item-text"><strong>Claim:</strong> ${esc(claim.text)}</p>
+        <span class="pill">${sourceCount} ${sourceCount === 1 ? 'source' : 'sources'}</span>
+      </div>
+      <details class="skincare-product-edit">
+        <summary>Edit claim</summary>
+        <form data-form="evidence-claim-edit" data-id="${esc(claim.id)}" novalidate style="margin-top:12px">
+          <label class="field" style="margin-top:0">
+            <span class="field-label">Short claim</span>
+            <textarea id="evidence-edit-claim-${esc(claim.id)}" name="text" maxlength="${EVIDENCE_CLAIM_MAX}">${esc(claim.text)}</textarea>
+          </label>
+          <p class="field-error" data-evidence-claim-edit-error hidden>Add a short claim before saving.</p>
+          <button class="btn btn-secondary btn-sm" type="submit" data-focus-key="evidence-claim-save-${esc(claim.id)}" style="margin-top:12px">Save claim</button>
+        </form>
+      </details>
+      <h3 style="margin-top:16px">Sources</h3>
+      <div class="item-list evidence-source-list" style="margin-top:8px">${claim.sources.map((source) => evidenceSourceHTML(source)).join('')}</div>
+      <details class="skincare-product-edit" style="margin-top:12px">
+        <summary>Add another source</summary>
+        <form data-form="evidence-source-add" data-id="${esc(claim.id)}" novalidate style="margin-top:12px">
+          <label class="field" style="margin-top:0">
+            <span class="field-label">Source name</span>
+            <input id="evidence-add-source-name-${esc(claim.id)}" name="name" type="text" maxlength="${EVIDENCE_SOURCE_NAME_MAX}" placeholder="e.g. Textbook chapter or article" autocomplete="off">
+          </label>
+          <label class="field">
+            <span class="field-label">Plain notes</span>
+            <textarea id="evidence-add-source-note-${esc(claim.id)}" name="note" maxlength="${EVIDENCE_SOURCE_NOTE_MAX}" placeholder="What does this source say, in your own words?"></textarea>
+          </label>
+          <p class="field-error" data-evidence-source-add-error hidden>Add a source name and plain note before saving.</p>
+          <button class="btn btn-secondary btn-sm" type="submit" data-focus-key="evidence-source-add-${esc(claim.id)}" style="margin-top:12px">Add source</button>
+        </form>
+      </details>
+      <h3 style="margin-top:16px">Evidence-quality checklist</h3>
+      <p class="field-help">Tick each question once you have considered it for this claim. Every question is independent and there is no score. <span id="evidence-check-count-${esc(claim.id)}">${checked} of ${EVIDENCE_CHECKLIST.length} considered</span>.</p>
+      <div class="stack" style="gap:8px">
+        ${EVIDENCE_CHECKLIST.map((item) => `<label class="check-row" style="margin-top:0;align-items:flex-start">
+          <input id="evidence-check-${esc(claim.id)}-${esc(item.key)}" type="checkbox" data-evidence-check data-id="${esc(claim.id)}" data-key="${esc(item.key)}" data-focus-key="evidence-check-${esc(claim.id)}-${esc(item.key)}"${claim.checklist[item.key] ? ' checked' : ''}>
+          <span><strong>${esc(item.label)}:</strong> ${esc(item.question)}</span>
+        </label>`).join('')}
+      </div>
+      <div class="btn-row" style="margin-top:12px">
+        <button class="btn btn-text" type="button" data-action="evidence-claim-remove" data-id="${esc(claim.id)}" data-focus-key="evidence-claim-remove-${esc(claim.id)}" aria-label="Delete claim ${esc(claim.text)}">Delete claim</button>
+      </div>
+    </article>`;
+  }
+
+  function evidenceBoardHTML() {
+    const claims = evidence.claims;
+    return `<section class="card" id="evidence-board" aria-labelledby="evidence-board-heading">
+        <div class="section-head"><h2 id="evidence-board-heading">Claim-and-source comparison board</h2><span class="pill">${claims.length} ${claims.length === 1 ? 'claim' : 'claims'}</span></div>
+        <p class="lede">Write a short claim in your own words, then record at least two sources with plain notes about what each one says. Each source is edited separately so you can compare them side by side.</p>
+        <form data-form="evidence-claim" novalidate class="stack" style="margin-top:16px">
+          <label class="field" style="margin-top:0">
+            <span class="field-label">Short claim</span>
+            <textarea id="evidence-claim-text" name="text" maxlength="${EVIDENCE_CLAIM_MAX}" placeholder="e.g. A claim about facial growth seen online."></textarea>
+          </label>
+          <fieldset class="subfield">
+            <legend class="field-label">Source 1</legend>
+            <label class="field" style="margin-top:8px">
+              <span class="field-label">Source name</span>
+              <input id="evidence-source-1-name" name="source1Name" type="text" maxlength="${EVIDENCE_SOURCE_NAME_MAX}" placeholder="e.g. Clinic blog post" autocomplete="off">
+            </label>
+            <label class="field">
+              <span class="field-label">Plain notes</span>
+              <textarea id="evidence-source-1-note" name="source1Note" maxlength="${EVIDENCE_SOURCE_NOTE_MAX}" placeholder="What does this source say? Note what it offers as evidence."></textarea>
+            </label>
+          </fieldset>
+          <fieldset class="subfield">
+            <legend class="field-label">Source 2</legend>
+            <label class="field" style="margin-top:8px">
+              <span class="field-label">Source name</span>
+              <input id="evidence-source-2-name" name="source2Name" type="text" maxlength="${EVIDENCE_SOURCE_NAME_MAX}" placeholder="e.g. Textbook or review" autocomplete="off">
+            </label>
+            <label class="field">
+              <span class="field-label">Plain notes</span>
+              <textarea id="evidence-source-2-note" name="source2Note" maxlength="${EVIDENCE_SOURCE_NOTE_MAX}" placeholder="What does this source say? Note where it agrees or differs."></textarea>
+            </label>
+          </fieldset>
+          <p class="field-error" id="evidence-claim-error" hidden>Add a short claim and at least two sources, each with a name and plain note before saving.</p>
+          <button class="btn btn-primary btn-block" type="submit" data-focus-key="evidence-claim-add" style="margin-top:8px">Save claim and sources</button>
+        </form>
+        ${claims.length
+          ? `<div class="item-list">${claims.map((claim) => evidenceClaimCardHTML(claim)).join('')}</div>`
+          : '<p class="lede" style="margin-top:16px">No claims saved yet. Add a short claim and two sources above to start the comparison.</p>'}
+      </section>`;
+  }
+
+  function evidenceQuestionCard(question) {
+    const pillClass = question.status === 'answered' ? ' pill-ok' : (question.status === 'asked' ? ' pill-warn' : '');
+    return `<article class="item evidence-question" data-question-id="${esc(question.id)}">
+      <div class="item-body">
+        <div class="section-head"><p class="item-date">${esc(evidenceProfessionalLabel(question.professional))}</p><span class="pill${pillClass}">${esc(evidenceStatusLabel(question.status))}</span></div>
+        <p class="item-text"><strong>${esc(question.text)}</strong></p>
+        ${question.note ? `<p class="item-text">${esc(question.note)}</p>` : ''}
+        <label class="field" style="margin-top:12px">
+          <span class="field-label">Status</span>
+          <select data-evidence-question-status data-id="${esc(question.id)}">
+            ${EVIDENCE_QUESTION_STATUSES.map((status) => `<option value="${esc(status.value)}"${status.value === question.status ? ' selected' : ''}>${esc(status.label)}</option>`).join('')}
+          </select>
+        </label>
+        <details class="skincare-product-edit">
+          <summary>Edit question</summary>
+          <form data-form="evidence-question-edit" data-id="${esc(question.id)}" novalidate style="margin-top:12px">
+            <label class="field" style="margin-top:0">
+              <span class="field-label">Question</span>
+              <textarea id="evidence-edit-question-${esc(question.id)}" name="text" maxlength="${EVIDENCE_QUESTION_MAX}">${esc(question.text)}</textarea>
+            </label>
+            <label class="field">
+              <span class="field-label">Who to ask</span>
+              <select id="evidence-edit-professional-${esc(question.id)}" name="professional">
+                ${EVIDENCE_PROFESSIONALS.map((person) => `<option value="${esc(person.value)}"${person.value === question.professional ? ' selected' : ''}>${esc(person.label)}</option>`).join('')}
+              </select>
+            </label>
+            <label class="field">
+              <span class="field-label">General context (optional)</span>
+              <textarea id="evidence-edit-question-note-${esc(question.id)}" name="note" maxlength="${EVIDENCE_QUESTION_NOTE_MAX}">${esc(question.note)}</textarea>
+            </label>
+            <p class="field-error" data-evidence-edit-error hidden>Add a question before saving.</p>
+            <button class="btn btn-secondary btn-sm" type="submit" data-focus-key="evidence-question-save-${esc(question.id)}" style="margin-top:12px">Save question</button>
+          </form>
+        </details>
+      </div>
+      <button class="btn btn-text" type="button" data-action="evidence-question-remove" data-id="${esc(question.id)}" data-focus-key="evidence-question-${esc(question.id)}" aria-label="Delete question">Delete</button>
+    </article>`;
+  }
+
+  function evidenceQuestionsHTML() {
+    const questions = evidence.questions;
+    const open = questions.filter((entry) => entry.status === 'open').length;
+    return `<section class="card" id="evidence-questions">
+        <div class="section-head"><h2>Questions for a qualified professional</h2><span class="pill">${open} open</span></div>
+        <p class="lede">Keep general questions to ask a GP, dentist or orthodontist, physiotherapist, specialist clinician or pharmacist at your next visit. This list stores questions only — it does not answer them or give health advice.</p>
+        <form data-form="evidence-question" novalidate style="margin-top:16px">
+          <label class="field" style="margin-top:0">
+            <span class="field-label">Your question</span>
+            <textarea id="evidence-question-text" name="text" maxlength="${EVIDENCE_QUESTION_MAX}" placeholder="e.g. How is this kind of claim studied, and what would a professional look for?"></textarea>
+          </label>
+          <label class="field">
+            <span class="field-label">Who to ask</span>
+            <select id="evidence-question-professional" name="professional">
+              ${EVIDENCE_PROFESSIONALS.map((person) => `<option value="${esc(person.value)}">${esc(person.label)}</option>`).join('')}
+            </select>
+          </label>
+          <label class="field">
+            <span class="field-label">General context (optional)</span>
+            <textarea id="evidence-question-note" name="note" maxlength="${EVIDENCE_QUESTION_NOTE_MAX}" placeholder="e.g. I am trying to understand how to weigh sources, not asking for advice."></textarea>
+          </label>
+          <p class="field-error" id="evidence-question-error" hidden>Add a question before saving.</p>
+          <button class="btn btn-primary btn-block" type="submit" data-focus-key="evidence-question-add" style="margin-top:16px">Add question</button>
+        </form>
+        ${questions.length
+          ? `<div class="item-list">${questions.map((question) => evidenceQuestionCard(question)).join('')}</div>`
+          : '<p class="lede" style="margin-top:16px">No questions saved yet. Add one above before your next appointment.</p>'}
+      </section>`;
+  }
+
+  function evidenceToolkitHTML() {
+    return `<section id="evidence-toolkit" class="stack-lg" aria-labelledby="evidence-heading">
+      <section class="card">
+        <p class="meta">Class 14 · Claims &amp; evidence</p>
+        <h2 id="evidence-heading" style="margin-top:8px">Claim and evidence worksheet</h2>
+        <p class="lede">A private worksheet for comparing a short claim with what its sources say. Record at least two sources with plain notes, work through independent evidence-quality questions and keep a list of questions for a qualified professional. It records your notes only and does not decide whether a claim is true.</p>
+        <p class="field-help">Saved in this browser only. No account, network call, AI service or external page is loaded. Your existing goals, photos and progress stay where they are.</p>
+        <p class="fineprint">A study and note-taking worksheet, not medical advice. If a health question matters to you, ask a qualified professional.</p>
+      </section>
+      ${evidenceBoardHTML()}
+      ${evidenceQuestionsHTML()}
+    </section>`;
+  }
+
+  function evidenceError(el, message) {
+    if (!el) return;
+    el.textContent = message;
+    el.hidden = false;
+  }
+
+  function findEvidenceClaimForSource(sourceId) {
+    return evidence.claims.find((claim) => claim.sources.some((source) => source.id === sourceId)) || null;
+  }
+
+  function saveEvidenceClaim() {
+    const textEl = $('#evidence-claim-text');
+    const s1NameEl = $('#evidence-source-1-name');
+    const s1NoteEl = $('#evidence-source-1-note');
+    const s2NameEl = $('#evidence-source-2-name');
+    const s2NoteEl = $('#evidence-source-2-note');
+    const error = $('#evidence-claim-error');
+    const text = textEl ? clampEvidenceText(textEl.value, EVIDENCE_CLAIM_MAX).trim() : '';
+    const s1Name = s1NameEl ? clampEvidenceText(s1NameEl.value, EVIDENCE_SOURCE_NAME_MAX).trim() : '';
+    const s1Note = s1NoteEl ? clampEvidenceText(s1NoteEl.value, EVIDENCE_SOURCE_NOTE_MAX).trim() : '';
+    const s2Name = s2NameEl ? clampEvidenceText(s2NameEl.value, EVIDENCE_SOURCE_NAME_MAX).trim() : '';
+    const s2Note = s2NoteEl ? clampEvidenceText(s2NoteEl.value, EVIDENCE_SOURCE_NOTE_MAX).trim() : '';
+    if (!text || !s1Name || !s1Note || !s2Name || !s2Note) {
+      evidenceError(error, 'Add a short claim and at least two sources, each with a name and plain note before saving.');
+      if (!text && textEl) textEl.focus();
+      else if (!s1Name && s1NameEl) s1NameEl.focus();
+      else if (!s1Note && s1NoteEl) s1NoteEl.focus();
+      else if (!s2Name && s2NameEl) s2NameEl.focus();
+      else if (s2NoteEl) s2NoteEl.focus();
+      return;
+    }
+    if (evidenceScopeIssue(`${text} ${s1Name} ${s1Note} ${s2Name} ${s2Note}`)) {
+      evidenceError(error, EVIDENCE_SCOPE_MESSAGE);
+      if (textEl) textEl.focus();
+      return;
+    }
+    evidence.claims.push({
+      id: uid('evidence-claim'),
+      text,
+      sources: [
+        { id: uid('evidence-source'), name: s1Name, note: s1Note },
+        { id: uid('evidence-source'), name: s2Name, note: s2Note },
+      ],
+      checklist: defaultEvidenceChecklist(),
+      createdAt: new Date().toISOString(),
+      updatedAt: '',
+    });
+    saveEvidence();
+    renderCurrent();
+    toast('Claim and sources saved in this browser.');
+  }
+
+  function updateEvidenceClaim(form) {
+    const claim = evidence.claims.find((entry) => entry.id === form.dataset.id);
+    if (!claim) return;
+    const field = form.elements.namedItem('text');
+    const text = field ? clampEvidenceText(field.value, EVIDENCE_CLAIM_MAX).trim() : '';
+    const error = form.querySelector('[data-evidence-claim-edit-error]');
+    if (!text) {
+      evidenceError(error, 'Add a short claim before saving.');
+      if (field) field.focus();
+      return;
+    }
+    if (evidenceScopeIssue(text)) {
+      evidenceError(error, EVIDENCE_SCOPE_MESSAGE);
+      if (field) field.focus();
+      return;
+    }
+    claim.text = text;
+    claim.updatedAt = new Date().toISOString();
+    saveEvidence();
+    renderCurrent();
+    toast('Claim updated.');
+  }
+
+  function addEvidenceSource(form) {
+    const claim = evidence.claims.find((entry) => entry.id === form.dataset.id);
+    if (!claim) return;
+    const nameField = form.elements.namedItem('name');
+    const noteField = form.elements.namedItem('note');
+    const error = form.querySelector('[data-evidence-source-add-error]');
+    const name = nameField ? clampEvidenceText(nameField.value, EVIDENCE_SOURCE_NAME_MAX).trim() : '';
+    const note = noteField ? clampEvidenceText(noteField.value, EVIDENCE_SOURCE_NOTE_MAX).trim() : '';
+    if (!name || !note) {
+      evidenceError(error, 'Add a source name and plain note before saving.');
+      if (!name && nameField) nameField.focus();
+      else if (noteField) noteField.focus();
+      return;
+    }
+    if (evidenceScopeIssue(`${name} ${note}`)) {
+      evidenceError(error, EVIDENCE_SCOPE_MESSAGE);
+      if (noteField) noteField.focus();
+      return;
+    }
+    claim.sources.push({ id: uid('evidence-source'), name, note });
+    claim.updatedAt = new Date().toISOString();
+    saveEvidence();
+    renderCurrent();
+    toast('Source added to this claim.');
+  }
+
+  function updateEvidenceSource(form) {
+    const sourceId = form.dataset.id;
+    const claim = findEvidenceClaimForSource(sourceId);
+    if (!claim) return;
+    const source = claim.sources.find((entry) => entry.id === sourceId);
+    if (!source) return;
+    const nameField = form.elements.namedItem('name');
+    const noteField = form.elements.namedItem('note');
+    const error = form.querySelector('[data-evidence-source-edit-error]');
+    const name = nameField ? clampEvidenceText(nameField.value, EVIDENCE_SOURCE_NAME_MAX).trim() : '';
+    const note = noteField ? clampEvidenceText(noteField.value, EVIDENCE_SOURCE_NOTE_MAX).trim() : '';
+    if (!name || !note) {
+      evidenceError(error, 'Add a source name and plain note before saving.');
+      if (!name && nameField) nameField.focus();
+      else if (noteField) noteField.focus();
+      return;
+    }
+    if (evidenceScopeIssue(`${name} ${note}`)) {
+      evidenceError(error, EVIDENCE_SCOPE_MESSAGE);
+      if (noteField) noteField.focus();
+      return;
+    }
+    source.name = name;
+    source.note = note;
+    claim.updatedAt = new Date().toISOString();
+    saveEvidence();
+    renderCurrent();
+    toast('Source updated.');
+  }
+
+  function removeEvidenceSource(sourceId) {
+    const claim = findEvidenceClaimForSource(sourceId);
+    if (!claim) return;
+    if (claim.sources.length <= 2) {
+      toast('A claim keeps at least two sources. Delete the claim to remove it.');
+      return;
+    }
+    claim.sources = claim.sources.filter((entry) => entry.id !== sourceId);
+    claim.updatedAt = new Date().toISOString();
+    saveEvidence();
+    renderCurrent();
+    toast('Source deleted.');
+  }
+
+  function removeEvidenceClaim(id) {
+    evidence.claims = evidence.claims.filter((entry) => entry.id !== id);
+    saveEvidence();
+    renderCurrent();
+    toast('Claim and its sources deleted.');
+  }
+
+  function toggleEvidenceCheck(box) {
+    const claim = evidence.claims.find((entry) => entry.id === box.dataset.id);
+    if (!claim) return;
+    const key = box.dataset.key;
+    if (!EVIDENCE_CHECKLIST.some((item) => item.key === key)) return;
+    claim.checklist[key] = box.checked === true;
+    claim.updatedAt = new Date().toISOString();
+    saveEvidence();
+    const count = $(`#evidence-check-count-${claim.id}`);
+    if (count) count.textContent = `${evidenceCheckedCount(claim)} of ${EVIDENCE_CHECKLIST.length} considered`;
+    toast(box.checked ? 'Evidence-quality question marked as considered.' : 'Evidence-quality question cleared.');
+  }
+
+  function saveEvidenceQuestion() {
+    const textEl = $('#evidence-question-text');
+    const professionalEl = $('#evidence-question-professional');
+    const noteEl = $('#evidence-question-note');
+    const error = $('#evidence-question-error');
+    const text = textEl ? clampEvidenceText(textEl.value, EVIDENCE_QUESTION_MAX).trim() : '';
+    const note = noteEl ? clampEvidenceText(noteEl.value, EVIDENCE_QUESTION_NOTE_MAX).trim() : '';
+    if (!text) {
+      evidenceError(error, 'Add a question before saving.');
+      if (textEl) textEl.focus();
+      return;
+    }
+    if (evidenceScopeIssue(`${text} ${note}`)) {
+      evidenceError(error, EVIDENCE_SCOPE_MESSAGE);
+      if (textEl) textEl.focus();
+      return;
+    }
+    evidence.questions.push({
+      id: uid('evidence-question'),
+      text,
+      professional: professionalEl && EVIDENCE_PROFESSIONALS.some((person) => person.value === professionalEl.value) ? professionalEl.value : 'gp',
+      note,
+      status: 'open',
+      createdAt: new Date().toISOString(),
+    });
+    saveEvidence();
+    renderCurrent();
+    toast('Question saved in this browser.');
+  }
+
+  function updateEvidenceQuestion(form) {
+    const question = evidence.questions.find((entry) => entry.id === form.dataset.id);
+    if (!question) return;
+    const textField = form.elements.namedItem('text');
+    const professionalField = form.elements.namedItem('professional');
+    const noteField = form.elements.namedItem('note');
+    const text = textField ? clampEvidenceText(textField.value, EVIDENCE_QUESTION_MAX).trim() : '';
+    const note = noteField ? clampEvidenceText(noteField.value, EVIDENCE_QUESTION_NOTE_MAX).trim() : '';
+    const error = form.querySelector('[data-evidence-edit-error]');
+    if (!text) {
+      evidenceError(error, 'Add a question before saving.');
+      if (textField) textField.focus();
+      return;
+    }
+    if (evidenceScopeIssue(`${text} ${note}`)) {
+      evidenceError(error, EVIDENCE_SCOPE_MESSAGE);
+      if (textField) textField.focus();
+      return;
+    }
+    question.text = text;
+    question.professional = professionalField && EVIDENCE_PROFESSIONALS.some((person) => person.value === professionalField.value) ? professionalField.value : 'gp';
+    question.note = note;
+    saveEvidence();
+    renderCurrent();
+    toast('Question updated.');
+  }
+
+  function setEvidenceQuestionStatus(select) {
+    const question = evidence.questions.find((entry) => entry.id === select.dataset.id);
+    if (!question) return;
+    question.status = EVIDENCE_QUESTION_STATUSES.some((status) => status.value === select.value) ? select.value : 'open';
+    saveEvidence();
+    renderCurrent();
+    toast('Question status saved.');
+  }
+
+  function removeEvidenceQuestion(id) {
+    evidence.questions = evidence.questions.filter((entry) => entry.id !== id);
+    saveEvidence();
+    renderCurrent();
+    toast('Question deleted.');
+  }
+
   /* ---------- Products ---------- */
 
   function renderProducts() {
@@ -6049,6 +6650,7 @@
       endocrinology,
       charisma,
       debloating,
+      evidence,
     });
     toast('Demo data export started.');
   }
@@ -6073,6 +6675,7 @@
     endocrinology = defaultEndocrinology();
     charisma = defaultCharisma();
     debloating = defaultDebloating();
+    evidence = defaultEvidence();
     endoFlashIndex = 0;
     endoFlashRevealed = false;
     endoTermQuery = '';
@@ -6085,6 +6688,7 @@
       try { localStorage.removeItem(ENDOCRINOLOGY_KEY); } catch (e) { /* no-op */ }
       try { localStorage.removeItem(CHARISMA_KEY); } catch (e) { /* no-op */ }
       try { localStorage.removeItem(DEBLOAT_KEY); } catch (e) { /* no-op */ }
+      try { localStorage.removeItem(EVIDENCE_KEY); } catch (e) { /* no-op */ }
     }
     confirmDelete = false;
     setupConsent = false;
@@ -6230,6 +6834,7 @@
       else if (action === 'open-endocrinology') focusToolkitSection('endocrinology-toolkit');
       else if (action === 'open-charisma') focusToolkitSection('charisma-toolkit');
       else if (action === 'open-debloating') focusToolkitSection('debloating-toolkit');
+      else if (action === 'open-evidence') focusToolkitSection('evidence-toolkit');
       else if (action === 'debloat-journal-remove') removeDebloatJournal(id);
       else if (action === 'debloat-day-open') {
         const form = $('[data-form="debloat-routine"]');
@@ -6248,6 +6853,9 @@
         }
       }
       else if (action === 'debloat-week-remove') removeDebloatWeek(id);
+      else if (action === 'evidence-claim-remove') removeEvidenceClaim(id);
+      else if (action === 'evidence-source-remove') removeEvidenceSource(id);
+      else if (action === 'evidence-question-remove') removeEvidenceQuestion(id);
       else if (action === 'charisma-practice-done') toggleCharismaPracticeDone(id);
       else if (action === 'charisma-practice-remove') removeCharismaPractice(id);
       else if (action === 'charisma-journal-remove') removeCharismaJournal(id);
@@ -6544,6 +7152,24 @@
       } else if (event.target.matches('[data-form="debloat-week"]')) {
         event.preventDefault();
         saveDebloatWeek(event.target);
+      } else if (event.target.matches('[data-form="evidence-claim"]')) {
+        event.preventDefault();
+        saveEvidenceClaim();
+      } else if (event.target.matches('[data-form="evidence-claim-edit"]')) {
+        event.preventDefault();
+        updateEvidenceClaim(event.target);
+      } else if (event.target.matches('[data-form="evidence-source-add"]')) {
+        event.preventDefault();
+        addEvidenceSource(event.target);
+      } else if (event.target.matches('[data-form="evidence-source-edit"]')) {
+        event.preventDefault();
+        updateEvidenceSource(event.target);
+      } else if (event.target.matches('[data-form="evidence-question"]')) {
+        event.preventDefault();
+        saveEvidenceQuestion();
+      } else if (event.target.matches('[data-form="evidence-question-edit"]')) {
+        event.preventDefault();
+        updateEvidenceQuestion(event.target);
       }
     });
 
@@ -6633,6 +7259,13 @@
     });
 
     document.addEventListener('change', (event) => {
+      const box = event.target.closest('[data-evidence-check]');
+      if (box) { toggleEvidenceCheck(box); return; }
+      const status = event.target.closest('[data-evidence-question-status]');
+      if (status) setEvidenceQuestionStatus(status);
+    });
+
+    document.addEventListener('change', (event) => {
       const input = event.target.closest('[data-edit-field]');
       if (!input) return;
       const action = state.plan.actions.find((a) => a.id === input.dataset.editId);
@@ -6674,6 +7307,9 @@
         renderCurrent();
       } else if (event.key === DEBLOAT_KEY) {
         debloating = loadDebloating();
+        renderCurrent();
+      } else if (event.key === EVIDENCE_KEY) {
+        evidence = loadEvidence();
         renderCurrent();
       }
     });
