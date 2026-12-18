@@ -3534,15 +3534,32 @@ def test_evidence_worksheet(page, context, errors):
     setup(page)
     visible(page, "#view-today")
     assert_text(page, "0 claims · 0 sources · 0 questions saved.")
+    today_card = page.locator("#today-evidence-card")
+    assert today_card.is_visible(), "Today card must show the Class 14 toolkit"
+    today_text = today_card.inner_text().lower()
+    assert "class 14 · debunking thumbpulling and palate expanders" in today_text, today_text
+    assert "debunking thumbpulling and palate expanders toolkit" in today_text, today_text
+    today_open = today_card.locator('[data-action="open-evidence"]')
+    assert today_open.is_visible() and "open" in today_open.inner_text().lower(), "Today card needs a clear Open button"
     open_evidence(page)
     assert page.is_visible("#view-plan")
     assert_text(page, "Claim and evidence worksheet")
+    toolkit_text = page.locator("#evidence-toolkit").inner_text().lower()
+    assert "class 14 · debunking thumbpulling and palate expanders" in toolkit_text, "toolkit header must name the class"
+    assert "debunking thumbpulling and palate expanders toolkit" in toolkit_text, "toolkit header must name the toolkit"
+    guide = page.locator("#evidence-checklist-guide")
+    assert guide.is_visible(), "Evidence-quality checklist must be visible before any claim is saved"
+    guide_text = guide.inner_text().lower()
+    assert "evidence-quality checklist" in guide_text, guide_text
+    for label in ("source credibility", "strength of evidence", "conflicts and limitations", "uncertainty"):
+        assert label in guide_text, f"checklist guide missing {label}: {guide_text}"
+    assert "ticking starts once a claim is saved" in guide_text, guide_text
+    assert page.locator('#evidence-toolkit input[type="checkbox"]').count() == 0, "checklist guide must not add interactive controls"
     assert page.locator("#evidence-toolkit script, #evidence-toolkit iframe, #evidence-toolkit img").count() == 0
     assert page.locator('#evidence-toolkit input[type="number"]').count() == 0, "worksheet must not ask for numeric measurements"
     assert page.locator(".evidence-claim").count() == 0
     assert_text(page, "No claims saved yet")
     assert_text(page, "No questions saved yet")
-    toolkit_text = page.locator("#evidence-toolkit").inner_text().lower()
     for token in (
         "appliance", "manipulat", "prescrib", "dosage", "cure", "treatment",
         "guaranteed", "score out of", "how to use", "apply pressure", "turn the key",
@@ -3668,6 +3685,8 @@ def test_evidence_worksheet(page, context, errors):
     assert claims[1]["checklist"] == {
         "credibility": False, "strength": False, "conflicts": False, "uncertainty": True,
     }, claims[1]["checklist"]
+    assert page.locator('#evidence-toolkit input[type="checkbox"]').count() == 8, "only the two per-claim checklists may render checkboxes"
+    assert guide.is_visible(), "checklist guide must stay visible without adding controls"
 
     # Questions for a qualified professional: create, edit, status and delete.
     page.click('[data-form="evidence-question"] button[type="submit"]')
@@ -3775,6 +3794,9 @@ def test_evidence_entry_points(page, context, errors):
     visible(page, "#view-today")
     assert_text(page, "0 claims · 0 sources · 0 questions saved.")
     assert page.locator("#today-evidence-card").is_visible()
+    today_text = page.locator("#today-evidence-card").inner_text().lower()
+    assert "class 14 · debunking thumbpulling and palate expanders" in today_text, today_text
+    assert "debunking thumbpulling and palate expanders toolkit" in today_text, today_text
     open_evidence(page)
     assert page.is_visible("#view-plan")
     assert page.locator("#evidence-claim-text").is_visible()

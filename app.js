@@ -1188,10 +1188,10 @@
       </section>`);
 
       parts.push(`<section class="card" id="today-evidence-card">
-        <p class="meta">Claims &amp; evidence</p>
-        <h2>Evidence worksheet</h2>
+        <p class="meta">Class 14 · Debunking Thumbpulling and palate expanders</p>
+        <h2>Debunking Thumbpulling and palate expanders toolkit</h2>
         <p class="lede">${evidenceStatusLine()}</p>
-        <button class="btn btn-primary btn-block" data-action="open-evidence" data-focus-key="today-evidence" style="margin-top:16px">Open evidence worksheet</button>
+        <button class="btn btn-primary btn-block" data-action="open-evidence" data-focus-key="today-evidence" style="margin-top:16px">Open toolkit</button>
       </section>`);
 
       parts.push(`<section class="card">
@@ -5955,15 +5955,26 @@
       </section>`;
   }
 
+  function evidenceChecklistGuideHTML() {
+    return `<section class="card" id="evidence-checklist-guide" aria-labelledby="evidence-checklist-guide-heading">
+        <div class="section-head"><h2 id="evidence-checklist-guide-heading">Evidence-quality checklist</h2><span class="pill">${EVIDENCE_CHECKLIST.length} questions</span></div>
+        <p class="lede">Ticking starts once a claim is saved: each saved claim gets its own independent checklist, and there is no score.</p>
+        <div class="badge-list">
+          ${EVIDENCE_CHECKLIST.map((item) => `<span class="badge">${esc(item.label)}</span>`).join('')}
+        </div>
+      </section>`;
+  }
+
   function evidenceToolkitHTML() {
     return `<section id="evidence-toolkit" class="stack-lg" aria-labelledby="evidence-heading">
       <section class="card">
-        <p class="meta">Class 14 · Claims &amp; evidence</p>
-        <h2 id="evidence-heading" style="margin-top:8px">Claim and evidence worksheet</h2>
-        <p class="lede">A private worksheet for comparing a short claim with what its sources say. Record at least two sources with plain notes, work through independent evidence-quality questions and keep a list of questions for a qualified professional. It records your notes only and does not decide whether a claim is true.</p>
+        <p class="meta">Class 14 · Debunking Thumbpulling and palate expanders</p>
+        <h2 id="evidence-heading" style="margin-top:8px">Debunking Thumbpulling and palate expanders toolkit</h2>
+        <p class="lede"><strong>Claim and evidence worksheet.</strong> A private worksheet for comparing a short claim with what its sources say. Record at least two sources with plain notes, work through independent evidence-quality questions and keep a list of questions for a qualified professional. It records your notes only and does not decide whether a claim is true.</p>
         <p class="field-help">Saved in this browser only. No account, network call, AI service or external page is loaded. Your existing goals, photos and progress stay where they are.</p>
         <p class="fineprint">A study and note-taking worksheet, not medical advice. If a health question matters to you, ask a qualified professional.</p>
       </section>
+      ${evidenceChecklistGuideHTML()}
       ${evidenceBoardHTML()}
       ${evidenceQuestionsHTML()}
     </section>`;
